@@ -48,9 +48,11 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           RELEASE_SHA: ${{ github.sha }}
           RELEASE_NUMBER: ${{ github.run_number }}
+          RELEASE_REPO: ${{ github.repository }}
         run: |
           tag="prod-${RELEASE_NUMBER}"
           gh release create "$tag" \
+            --repo "$RELEASE_REPO" \
             --target "$RELEASE_SHA" \
             --title "Production release ${RELEASE_NUMBER}" \
             --generate-notes
