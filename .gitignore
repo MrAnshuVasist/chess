@@ -1,0 +1,11 @@
+.venv/
+__pycache__/
+*.pyc
+templates/custom.npz
+templates/learned.npz
+templates/learned_styles/
+*_detected.png
+
+__MACOSX/
+.DS_Store
+.pytest_cache/

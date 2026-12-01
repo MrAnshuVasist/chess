@@ -1,0 +1,370 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Chess Board Reader</title>
+<style>
+:root{--bg:#f6f7f9;--card:#fff;--ink:#1f2933;--mut:#6b7785;--acc:#2563eb;--ok:#16a34a;--warn:#b45309;--line:#e3e7ec;--l:#eeeed2;--d:#769656}
+@media (prefers-color-scheme:dark){:root{--bg:#15181c;--card:#1f2328;--ink:#e8ecf0;--mut:#9aa6b2;--line:#323a43}}
+*{box-sizing:border-box}
+body{margin:0;font:16px/1.45 system-ui,-apple-system,Segoe UI,sans-serif;background:var(--bg);color:var(--ink)}
+header{padding:14px 20px;border-bottom:1px solid var(--line);background:var(--card)}
+header h1{margin:0;font-size:20px}
+main{max-width:1180px;margin:0 auto;padding:16px;display:grid;grid-template-columns:minmax(0,1.5fr) minmax(300px,1fr);gap:16px}
+@media (max-width:900px){main{grid-template-columns:1fr}}
+.card{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:14px}
+.card h2{margin:0 0 8px;font-size:16px}
+button{font:inherit;border:0;border-radius:8px;padding:10px 16px;background:var(--acc);color:#fff;cursor:pointer}
+button.sec{background:transparent;color:var(--ink);border:1px solid var(--line)}
+button:disabled{opacity:.5;cursor:default}
+select,input[type=text]{font:inherit;padding:8px;border-radius:8px;border:1px solid var(--line);background:var(--card);color:var(--ink);max-width:100%}
+.row{display:flex;gap:10px;flex-wrap:wrap;align-items:center;margin:8px 0}
+.mut{color:var(--mut);font-size:14px}
+ol{margin:6px 0 0 18px;padding:0}
+#view{width:100%;border-radius:8px;background:#0003;display:block}
+#empty{padding:40px 10px;text-align:center;color:var(--mut)}
+#status{font-weight:600;min-height:24px}
+#best{font-size:28px;font-weight:700;color:var(--ok);min-height:36px}
+.boardwrap{display:flex;gap:8px;align-items:stretch}
+#bar{width:14px;background:#222;border-radius:4px;position:relative;overflow:hidden;flex:none}
+#barw{position:absolute;left:0;right:0;bottom:0;background:#f2f2f2;height:50%}
+#board{display:grid;grid-template-columns:repeat(8,1fr);flex:1;aspect-ratio:1;border-radius:6px;overflow:hidden}
+.sq{position:relative;display:flex;align-items:center;justify-content:center;font-size:clamp(20px,5vw,42px);line-height:1;user-select:none}
+.sq.l{background:var(--l)}.sq.d{background:var(--d)}
+.sq.ch::after,.sq.bm::after{content:"";position:absolute;inset:0}
+.sq.ch::after{background:rgba(250,204,21,.45)}
+.sq.bm::after{background:rgba(34,197,94,.55)}
+.sq i{position:absolute;left:2px;top:1px;font:10px system-ui;opacity:.55;font-style:normal;color:#000}
+.pw{color:#fff;text-shadow:0 0 2px #000,0 0 2px #000,0 0 3px #000}.pb{color:#111}
+.sq span{position:relative;z-index:1}
+code{word-break:break-all;font-size:13px}
+details{margin-top:10px}summary{cursor:pointer}
+.ok{color:var(--ok)}.bad{color:#dc2626}
+</style>
+</head>
+<body>
+<header><h1>♞ Chess Board Reader</h1></header>
+<main>
+  <section>
+    <div class="card">
+      <h2>1. Show me the board</h2>
+      <ol>
+        <li>On a computer, click <b>Start sharing</b> and pick the browser tab with the chess board.</li>
+        <li>On a phone, choose a board screenshot or photo instead.</li>
+        <li>I read the position and show a move suggestion on this page.</li>
+      </ol>
+      <div class="row">
+        <button id="go">Start sharing</button>
+        <button id="upload" class="sec" type="button">Choose screenshot or photo</button>
+        <input id="imageFile" type="file" accept="image/*" hidden>
+        <button id="stop" class="sec" disabled>Stop</button>
+        <label>Best move for
+          <select id="side">
+            <option value="bottom">the side at the bottom</option>
+            <option value="white">White</option>
+            <option value="black">Black</option>
+            <option value="off">nobody (hints off)</option>
+          </select>
+        </label>
+        <label>Board orientation
+          <select id="orient"><option value="auto">Auto</option>
+            <option value="white">White at bottom</option><option value="black">Black at bottom</option></select>
+        </label>
+        <label><input id="castling" type="checkbox" checked> Assume castling rights on home squares</label>
+      </div>
+      <div class="mut">Screen sharing works in supported desktop browsers. Phone screen sharing is limited;
+        use a screenshot or photo. To draw the move on the shared tab, install the optional extension and
+        click its toolbar button while viewing that tab. Native macOS overlay is also available.
+        For practice, puzzles and bots—not rated games against people.</div>
+    </div>
+    <div class="card" style="margin-top:16px">
+      <h2>What I see</h2>
+      <div id="empty">Nothing yet. Click <b>Start sharing</b>.</div>
+      <canvas id="view" hidden></canvas>
+    </div>
+  </section>
+
+  <section>
+    <div class="card">
+      <h2>Result</h2>
+      <div id="status">Waiting...</div>
+      <div id="best"></div>
+      <div class="boardwrap" style="margin-top:8px">
+        <div id="bar"><div id="barw"></div></div>
+        <div id="board"></div>
+      </div>
+      <div class="mut" id="notes" style="margin-top:6px"></div>
+      <div class="row" style="margin-top:10px">
+        <code id="fen">-</code>
+      </div>
+      <div class="row">
+        <button class="sec" id="copy">Copy FEN</button>
+        <a id="lichess" href="#" target="_blank" rel="noopener"><button class="sec" type="button">Open in Lichess</button></a>
+      </div>
+      <div class="mut" id="eng"></div>
+    </div>
+    <div class="card" style="margin-top:16px">
+      <details>
+        <summary><b>Pieces look wrong? Teach me</b></summary>
+        <p class="mut">Every website draws pieces differently. I learn them automatically when I see a game's
+          starting position. You can also teach me by hand:</p>
+        <div class="row"><button class="sec" id="lstart">The board shows the starting position: learn it</button></div>
+        <div class="row">
+          <input type="text" id="lfen" placeholder="Correct FEN of the board on screen" size="34">
+          <button class="sec" id="lfenb">Learn from this FEN</button>
+        </div>
+        <div class="row">
+          <label>Correct square <input type="text" id="correctSquare" placeholder="e4" maxlength="2" size="3"></label>
+          <select id="correctPiece">
+            <option value="">Empty</option><option>P</option><option>N</option><option>B</option>
+            <option>R</option><option>Q</option><option>K</option><option>p</option>
+            <option>n</option><option>b</option><option>r</option><option>q</option><option>k</option>
+          </select>
+          <button class="sec" id="correctBtn">Apply correction</button>
+        </div>
+        <div class="row">
+          <button class="sec" id="forgetLearned">Forget learned style</button>
+          <button class="sec" id="forgetCustom">Forget custom style</button>
+        </div>
+        <div class="row">
+          <button class="sec" id="previewTeach">Preview teaching</button>
+          <button class="sec" id="confirmTeach" disabled>Confirm teaching</button>
+        </div>
+        <div id="lmsg" class="mut"></div>
+      </details>
+    </div>
+  </section>
+</main>
+
+<script>
+const $ = id => document.getElementById(id);
+const video = document.createElement('video'); video.muted = true; video.playsInline = true;
+const cap = document.createElement('canvas');
+const view = $('view');
+let stream = null, running = false, starting = false, last = null, lastBlob = null, pendingTeach = null;
+const timerWorker = new Worker(URL.createObjectURL(new Blob(
+  ['setInterval(() => postMessage(0), 350);'], {type:'text/javascript'})));
+const G = {K:'♚',Q:'♛',R:'♜',B:'♝',N:'♞',P:'♟'};
+function nextTick(){return new Promise(resolve=>timerWorker.addEventListener('message',resolve,{once:true}));}
+async function responseData(resp){
+  const text = await resp.text();
+  let data;
+  try{ data = JSON.parse(text); }
+  catch(_){ throw new Error(text || `Server returned HTTP ${resp.status} without JSON.`); }
+  if(!resp.ok) throw new Error(data.error || data.message || `Request failed (HTTP ${resp.status}).`);
+  return data;
+}
+
+async function start(){
+  if(running || starting || stream) return;
+  if(!window.isSecureContext || !navigator.mediaDevices || !navigator.mediaDevices.getDisplayMedia){
+    $('status').textContent = 'Screen sharing needs HTTPS or localhost and a supported desktop browser. On this phone link, choose a screenshot or photo instead.'; return;
+  }
+  starting = true; $('go').disabled = true;
+  let selected = null;
+  try{
+    selected = await navigator.mediaDevices.getDisplayMedia({video:{frameRate:5}, audio:false});
+    video.srcObject = selected; await video.play();
+  }catch(e){
+    if(selected) selected.getTracks().forEach(t=>t.stop());
+    video.srcObject = null; starting = false; $('go').disabled = false;
+    $('status').textContent = e.name === 'NotAllowedError'
+      ? 'Screen sharing was cancelled or not allowed.'
+      : `Screen sharing failed: ${e.message || e.name}`;
+    return;
+  }
+  stream = selected; starting = false;
+  stream.getVideoTracks()[0].addEventListener('ended', stop);
+  running = true; $('go').disabled = true; $('stop').disabled = false;
+  $('empty').hidden = true; view.hidden = false; $('status').textContent = 'Looking for a board...';
+  loop();
+}
+function stop(){
+  running = false; if(stream){stream.getTracks().forEach(t=>t.stop()); stream=null;}
+  $('go').disabled = false; $('stop').disabled = true; $('status').textContent = 'Stopped.';
+}
+async function frameBlob(){
+  const w = video.videoWidth, h = video.videoHeight;
+  if(!w) return null;
+  const s = Math.min(1, 2400 / Math.max(w, h));
+  cap.width = Math.round(w*s); cap.height = Math.round(h*s);
+  cap.getContext('2d').drawImage(video, 0, 0, cap.width, cap.height);
+  lastBlob = await new Promise(r => cap.toBlob(r, 'image/jpeg', 0.85));
+  return lastBlob;
+}
+async function analyzeBlob(blob, snapshot=false){
+  const url = '/api/analyze?side='+$('side').value+'&orient='+$('orient').value+
+    '&castling='+($('castling').checked?'1':'0')+(snapshot?'&snapshot=1':'');
+  return responseData(await fetch(url, {method:'POST', body:blob, headers:{'X-Requested-With':'ChessBoardReader'}}));
+}
+async function chooseImage(event){
+  const file = event.target.files && event.target.files[0];
+  if(!file) return;
+  if(running) stop();
+  let objectUrl;
+  try{
+    $('status').textContent = 'Loading screenshot...';
+    const image = new Image();
+    objectUrl = URL.createObjectURL(file);
+    image.src = objectUrl;
+    await image.decode();
+    const s = Math.min(1, 2400 / Math.max(image.naturalWidth, image.naturalHeight));
+    cap.width = Math.max(1, Math.round(image.naturalWidth*s));
+    cap.height = Math.max(1, Math.round(image.naturalHeight*s));
+    cap.getContext('2d').drawImage(image, 0, 0, cap.width, cap.height);
+    lastBlob = await new Promise(r => cap.toBlob(r, 'image/jpeg', 0.9));
+    if(!lastBlob) throw new Error('Could not read this image.');
+    $('empty').hidden = true; view.hidden = false;
+    $('status').textContent = 'Analyzing screenshot on this Wi-Fi...';
+    render(await analyzeBlob(lastBlob, true));
+  }catch(e){
+    $('status').textContent = e.message || 'Could not analyze this image.';
+  }finally{
+    if(objectUrl) URL.revokeObjectURL(objectUrl);
+    event.target.value = '';
+  }
+}
+async function loop(){
+  while(running){
+    try{
+      const blob = await frameBlob();
+      if(blob){
+        const d = await analyzeBlob(blob);
+        if(running) render(d);
+      }
+    }catch(e){ $('status').textContent = `Analysis failed: ${e.message || e}`; }
+    if(running) await nextTick();
+  }
+}
+function arrow(c,x1,y1,x2,y2,wd){
+  const dx=x2-x1, dy=y2-y1, L=Math.hypot(dx,dy); if(L<1) return;
+  const ux=dx/L, uy=dy/L, head=wd*2.4, bx=x2-ux*head, by=y2-uy*head;
+  c.strokeStyle='rgba(22,200,60,.85)'; c.fillStyle='rgba(22,200,60,.85)'; c.lineWidth=wd; c.lineCap='round';
+  c.beginPath(); c.moveTo(x1,y1); c.lineTo(bx,by); c.stroke();
+  c.beginPath(); c.moveTo(x2,y2); c.lineTo(bx-uy*head*.75,by+ux*head*.75); c.lineTo(bx+uy*head*.75,by-ux*head*.75); c.closePath(); c.fill();
+}
+function drawView(d){
+  if(document.hidden) return;
+  view.width = cap.width; view.height = cap.height;
+  const c = view.getContext('2d'); c.drawImage(cap,0,0);
+  if(!d.found) return;
+  const b = d.board;
+  (d.changed||[]).forEach(r=>{c.fillStyle='rgba(250,204,21,.4)'; c.fillRect(r[0],r[1],r[2],r[3]);});
+  c.strokeStyle='#22c55e'; c.lineWidth=Math.max(3,b.w/200); c.strokeRect(b.x,b.y,b.w,b.h);
+  if(d.arrow) arrow(c,...d.arrow,Math.max(6,b.w/8*.16));
+}
+function drawBoard(d){
+  const el = $('board'); el.innerHTML = '';
+  const files='abcdefgh', wb = d.white_bottom;
+  for(let r=0;r<8;r++) for(let col=0;col<8;col++){
+    const f = wb ? col : 7-col, rank = wb ? 8-r : r+1, name = files[f]+rank;
+    const s = document.createElement('div');
+    s.className = 'sq '+(((r+col)%2==0)?'l':'d');
+    if((d.changed_names||[]).includes(name)) s.classList.add('ch');
+    if(d.best && (d.best.from===name || d.best.to===name)) s.classList.add('bm');
+    const p = d.map[name];
+    let h = '';
+    if(col===0) h += '<i>'+rank+'</i>';
+    if(p) h += '<span class="'+(p===p.toUpperCase()?'pw':'pb')+'">'+G[p.toUpperCase()]+'</span>';
+    s.innerHTML = h; el.appendChild(s);
+  }
+}
+function render(d){
+  drawView(d);
+  const settings = stream && stream.getVideoTracks()[0] ? stream.getVideoTracks()[0].getSettings() : {};
+  window.postMessage({
+    type:'chess-board-reader:update',
+    frame:{w:cap.width,h:cap.height},
+    board:d.found?d.board:null,
+    arrow:d.found?d.arrow:null,
+    label:d.found && d.best ? d.best.san : (d.status || ''),
+    displaySurface:settings.displaySurface || ''
+  }, location.origin);
+  if(!d.found){
+    $('status').textContent = d.status || 'No board found.';
+    $('best').textContent=''; $('board').replaceChildren(); $('barw').style.height='50%';
+    $('fen').textContent='-'; $('lichess').href='#'; $('notes').textContent='';
+    last=null; return;
+  }
+  drawBoard(d);
+  $('status').textContent = d.status || (d.stm ? ((d.stm==='w'?'White':'Black')+' to move') : 'Board found.');
+  $('best').textContent = d.best ? ('Best: '+d.best.san+'  ('+d.best.eval+')') : '';
+  $('barw').style.height = d.best ? (d.best.share*100)+'%' : '50%';
+  $('fen').textContent = d.fen || 'Turn unknown'; $('lichess').href = d.lichess || '#';
+  $('notes').textContent = (d.notes||[]).join(' ') +
+    (d.castling_assumed ? ' Castling rights assumed from home squares.' : '') +
+    (d.pieces==='generic' ? ' Using generic pieces: if letters look wrong, teach the current position.' : '');
+  $('eng').textContent = d.engine || '';
+  last = d;
+}
+async function teach(url, blob){
+  if(!blob){ $('lmsg').textContent='Share a screen or choose a screenshot first.'; return; }
+  try{
+    const r = await responseData(await fetch(url,{method:'POST',body:blob,
+      headers:{'X-Requested-With':'ChessBoardReader'}}));
+    $('lmsg').textContent = r.message || r.error; $('lmsg').className = 'mut '+(r.ok?'ok':'bad');
+    if(r.ok && url.includes('preview=1')){
+      pendingTeach={blob,fen:$('lfen').value.trim()};
+      $('confirmTeach').disabled=false;
+    }else if(r.ok){
+      pendingTeach=null; $('confirmTeach').disabled=true;
+      if(!running && lastBlob) render(await analyzeBlob(lastBlob,true));
+    }
+  }catch(e){
+    $('lmsg').textContent = e.message || 'Could not teach from this image.';
+    $('lmsg').className = 'mut bad';
+  }
+}
+async function reanalyzeSnapshot(){
+  if(running || !lastBlob) return;
+  try{
+    render(await analyzeBlob(lastBlob,true));
+  }catch(e){
+    $('status').textContent = e.message || 'Could not update this position.';
+  }
+}
+$('go').onclick = start; $('stop').onclick = stop;
+$('upload').onclick = () => $('imageFile').click();
+$('imageFile').onchange = chooseImage;
+$('side').onchange = reanalyzeSnapshot;
+$('orient').onchange = reanalyzeSnapshot;
+$('castling').onchange = reanalyzeSnapshot;
+$('copy').onclick = () => { if(last && last.fen) navigator.clipboard.writeText(last.fen); };
+$('lstart').onclick = async () => teach('/api/learn?mode=start', running?await frameBlob():lastBlob);
+$('lfenb').onclick = () => { $('previewTeach').click(); };
+$('previewTeach').onclick = async () => {
+  const f=$('lfen').value.trim();
+  if(!f){$('lmsg').textContent='Type the correct FEN first.';return;}
+  const blob=running?await frameBlob():lastBlob;
+  await teach('/api/learn?mode=fen&preview=1&fen='+encodeURIComponent(f),blob);
+};
+$('confirmTeach').onclick = async () => {
+  if(!pendingTeach)return;
+  await teach('/api/learn?mode=fen&fen='+encodeURIComponent(pendingTeach.fen),pendingTeach.blob);
+};
+async function correctSquare(){
+  const square=$('correctSquare').value.trim().toLowerCase();
+  const piece=$('correctPiece').value;
+  try{
+    const url='/api/correct?square='+encodeURIComponent(square)+'&piece='+encodeURIComponent(piece);
+    const result=await responseData(await fetch(url,{method:'POST',body:'',
+      headers:{'X-Requested-With':'ChessBoardReader'}}));
+    $('lmsg').textContent=result.message;
+    $('lmsg').className='mut '+(result.ok?'ok':'bad');
+    if(result.ok && !running && lastBlob) render(await analyzeBlob(lastBlob,true));
+  }catch(e){$('lmsg').textContent=`Could not correct square: ${e.message||e}`;$('lmsg').className='mut bad';}
+}
+$('correctBtn').onclick=correctSquare;
+async function forget(which){
+  try{
+    const r=await responseData(await fetch('/api/reset?which='+which,{method:'POST',
+      headers:{'X-Requested-With':'ChessBoardReader'}}));
+    $('lmsg').textContent=r.message; $('lmsg').className='mut '+(r.ok?'ok':'bad');
+  }catch(e){$('lmsg').textContent=`Could not forget templates: ${e.message||e}`;$('lmsg').className='mut bad';}
+}
+$('forgetLearned').onclick=()=>forget('learned');
+$('forgetCustom').onclick=()=>forget('custom');
+</script>
+</body>
+</html>

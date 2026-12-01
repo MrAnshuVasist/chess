@@ -1,0 +1,24 @@
+{
+  "manifest_version": 3,
+  "name": "Chess Board Reader Move Overlay",
+  "version": "1.0.0",
+  "description": "Draws the local board-reader suggestion on a browser tab you explicitly attach.",
+  "permissions": ["activeTab", "scripting", "storage", "tabs"],
+  "host_permissions": [
+    "http://localhost/*",
+    "http://127.0.0.1/*"
+  ],
+  "background": {
+    "service_worker": "background.js"
+  },
+  "action": {
+    "default_title": "Attach move overlay to this tab"
+  },
+  "content_scripts": [
+    {
+      "matches": ["http://localhost/*", "http://127.0.0.1/*"],
+      "js": ["bridge.js"],
+      "run_at": "document_start"
+    }
+  ]
+}

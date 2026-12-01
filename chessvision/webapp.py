@@ -1,0 +1,628 @@
+"""Local web app: open http://localhost:8000, share any tab/window/screen that shows a chess
+board, and the page reads the position and shows the best move.
+
+The browser captures the screen (getDisplayMedia) and sends frames to this tiny server,
+which runs the same detector as the CLI. Only the Python standard library is used for HTTP.
+"""
+from __future__ import annotations
+
+import io
+import ipaddress
+import json
+import os
+import secrets
+import socket
+import threading
+import time
+import webbrowser
+from http.cookies import CookieError, SimpleCookie
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from urllib.parse import parse_qs, urlparse
+
+import cv2
+import chess
+import hashlib
+import numpy as np
+from PIL import Image, UnidentifiedImageError
+
+from .overlay_state import OverlayPosition, describe_invalid_position
+from .pieces import (CUSTOM_TEMPLATES, GENERIC_TEMPLATES, TEMPLATE_DIR, Templates, calibrate,
+                     learn_from_fen, looks_like_start)
+from .pipeline import process
+from .position import lichess_url, square_name, square_to_cell, to_board_map, to_fen
+from .tracker import START_PLACEMENT, Tracker
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+WEB_DIR = os.path.join(ROOT, "web")
+LEARNED = os.path.join(TEMPLATE_DIR, "learned.npz")
+MAX_BODY = 25 * 1024 * 1024
+MAX_IMAGE_PIXELS = 40_000_000
+POST_HEADER = "X-Requested-With"
+POST_HEADER_VALUE = "ChessBoardReader"
+SOCKET_TIMEOUT = 10
+
+
+class App:
+    """All state of the single local user: learned pieces, tracker, engine."""
+
+    def __init__(self, stockfish=None, think=0.4, threads=2, stable=2):
+        self.lock = threading.RLock()
+        self.board = None
+        self.wb = None
+        self.flip_n = 0
+        self.tracker = Tracker(stable)
+        self.position = OverlayPosition()
+        self.manual_overrides: dict[str, str | None] = {}
+        self.auto_cool = 0.0
+        self.learned_styles: dict[str, dict] = {}
+        self.active_style = None
+        self.learned: dict = {}
+        if os.path.exists(LEARNED):
+            self.learned_styles["legacy"] = Templates.load(LEARNED).data
+        style_dir = self._style_dir()
+        if os.path.isdir(style_dir):
+            for name in os.listdir(style_dir):
+                if name.endswith(".npz"):
+                    self.learned_styles[name[:-4]] = Templates.load(
+                        os.path.join(style_dir, name)).data
+        self._rebuild(self.active_style)
+        self.engine, self.engine_msg = None, ""
+        self._start_engine(stockfish, think, threads)
+
+    # ---------------- setup ----------------
+    @staticmethod
+    def _style_dir():
+        return os.path.join(os.path.dirname(LEARNED), "learned_styles")
+
+    @staticmethod
+    def _style_id(board):
+        palette = bytes(int(np.clip(round(v / 16) * 16, 0, 255))
+                        for color in (board.light, board.dark) for v in color)
+        return hashlib.sha256(palette).hexdigest()[:16]
+
+    def _rebuild(self, style=None):
+        base = Templates.load(GENERIC_TEMPLATES)
+        custom = Templates.load(CUSTOM_TEMPLATES)
+        data = self.learned_styles.get(style)
+        if data is None and set(self.learned_styles) <= {"legacy"}:
+            data = self.learned_styles.get("legacy")
+        data = data or {}
+        self.learned = data
+        learned = Templates(data, "learned") if data else None
+        source = "learned" if learned else "custom" if custom else "generic"
+        self.templates = Templates.merge(
+            [template for template in (base, custom, learned) if template is not None],
+            source,
+        )
+
+    def _save_learned(self):
+        if self.learned:
+            os.makedirs(self._style_dir(), exist_ok=True)
+            path = os.path.join(self._style_dir(), f"{self.active_style}.npz")
+            Templates(self.learned, "learned").save(path)
+            self.learned_styles[self.active_style] = self.learned
+            # Keep the legacy location populated for existing installs and integrations.
+            Templates(self.learned, LEARNED).save(LEARNED)
+
+    def _activate_style(self, style):
+        if self.active_style != style:
+            self.active_style = style
+            self._rebuild(style)
+
+    @staticmethod
+    def _merge_samples(current, additions, cap=30):
+        merged = {key: list(values) for key, values in current.items()}
+        for key, samples in additions.items():
+            target = merged.setdefault(key, [])
+            for sample in samples:
+                if not any(np.array_equal(sample[0], old[0])
+                           and np.array_equal(sample[1], old[1]) for old in target):
+                    target.append(sample)
+            merged[key] = target[-cap:]
+        return merged
+
+    def _start_engine(self, stockfish, think, threads):
+        try:
+            from .engine import EngineAnalyzer, find_stockfish
+        except ImportError:
+            self.engine_msg = "Move hints need the 'chess' package: pip install chess"
+            return
+        path = find_stockfish(stockfish)
+        if not path:
+            requested = stockfish or os.environ.get("STOCKFISH")
+            if requested:
+                self.engine_msg = f"Stockfish is not an executable file: {os.path.expanduser(requested)}"
+            else:
+                self.engine_msg = ("Stockfish not found. Install it or start with "
+                                   "--stockfish PATH; move hints will be disabled.")
+            return
+        try:
+            self.engine = EngineAnalyzer(path, think, threads)
+            self.engine_msg = f"Stockfish: {os.path.basename(path)}"
+        except Exception as e:
+            self.engine_msg = f"Stockfish failed to start: {e}"
+
+    def close(self):
+        if self.engine:
+            self.engine.close()
+
+    # ---------------- analysis ----------------
+    def _orientation(self, res, orient):
+        if orient == "white":
+            self.wb, self.flip_n = True, 0
+        elif orient == "black":
+            self.wb, self.flip_n = False, 0
+        else:
+            det = res["white_bottom"]
+            n = sum(1 for row in res["grid"] for i in row if i.occupied)
+            if self.wb is None:
+                self.wb = det
+            elif det != self.wb and n >= 28:           # only trust auto-detection near the start
+                self.flip_n += 1
+                if self.flip_n >= 3:
+                    self.wb, self.flip_n = det, 0
+            else:
+                self.flip_n = 0
+        return self.wb
+
+    def _maybe_autocalibrate(self, img, res) -> bool:
+        """Starting position on screen but misread -> learn this site's piece style."""
+        if time.time() < self.auto_cool or not looks_like_start(res["grid"]):
+            return False
+        if res["fen"].split()[0] == START_PLACEMENT:
+            return False
+        self.auto_cool = time.time() + 10
+        try:
+            t, _ = calibrate(img, res["board"])
+        except ValueError:
+            return False
+        self.learned = self._merge_samples(self.learned, t.data)
+        self._save_learned()
+        self._rebuild(self.active_style)
+        self.tracker.reset()
+        self.position.reset()
+        return True
+
+    def _suggest(self, cur_map, wb, side_opt, wait=0, assume_castling=True):
+        if side_opt == "off":
+            return None, None, "Hints are off."
+        side = {"white": "w", "black": "b"}.get(side_opt, "w" if wb else "b")
+        uncertain = []
+        for r, row in enumerate(self._last_grid):
+            for c, info in enumerate(row):
+                if not info.occupied:
+                    continue
+                scores = sorted((info.scores or {}).values(), reverse=True)
+                if (getattr(info, "forced", False) or len(scores) < 2 or info.conf < 0.55
+                        or scores[0] - scores[1] < 0.12):
+                    uncertain.append(square_name(r, c, wb))
+        if self.position.stm is None:
+            return None, None, "Turn unknown - waiting for the next move."
+        if self.position.stm != side:
+            fen = self.position.fen(cur_map, self.position.stm,
+                                    assume_castling=assume_castling)
+            return None, fen, "Waiting for the opponent's move..."
+        fen = self.position.fen(cur_map, side, assume_castling=assume_castling)
+        try:
+            position = chess.Board(fen)
+        except ValueError as exc:
+            return None, fen, f"Illegal position for {side}: {exc}"
+        if not position.is_valid():
+            return None, fen, f"Illegal position for {side}: {describe_invalid_position(position)}"
+        if self.engine is None:
+            status = self.engine_msg
+            if uncertain:
+                status += f" Warning: uncertain pieces on {', '.join(uncertain)}."
+            return None, fen, status
+        self.engine.submit(fen)
+        r = self.engine.get(fen, timeout=wait)
+        if r is None:
+            status = "Thinking..."
+            if uncertain:
+                status += f" Warning: uncertain pieces on {', '.join(uncertain)}."
+            return None, fen, status
+        if "error" in r:
+            return None, fen, f"{r['error']} - the board may be misread (see 'Pieces look wrong?')"
+        status = f"Warning: uncertain pieces on {', '.join(uncertain)}." if uncertain else ""
+        return r, fen, status
+
+    def analyze(self, img, side="bottom", orient="auto", snapshot=False,
+                assume_castling=True) -> dict:
+        with self.lock:
+            res = process(img, self.templates, "auto", self.board)
+            if res is None:
+                self.board, self.wb = None, None
+                return {"found": False, "status": "I cannot see a chess board on the shared screen."}
+            style = self._style_id(res["board"])
+            if style != self.active_style:
+                self._activate_style(style)
+                res = process(img, self.templates, "auto", res["board"])
+                if res is None:
+                    return {"found": False, "status": "Board lost while selecting piece style."}
+            notes = []
+            if self._maybe_autocalibrate(img, res):
+                res = process(img, self.templates, "auto", None)
+                if res is None:
+                    return {"found": False, "status": "Board lost after learning, try again."}
+                notes.append("Learned this site's piece style from the starting position.")
+            self.board = res["board"]
+            wb = self._orientation(res, orient)
+            if wb != res["white_bottom"]:
+                res["white_bottom"] = wb
+                res["map"] = to_board_map(res["grid"], wb)
+            placement = to_fen(res["map"]).split()[0]
+            old_placement = self.tracker.placement
+            accepted = self.tracker.update(res["map"], placement, stable=1 if snapshot else None)
+            if accepted:
+                if old_placement is not None and old_placement != placement:
+                    self.manual_overrides.clear()
+                self.position.update(res["map"], placement)
+            cur_map = dict(self.position.map or res["map"])
+            for square, piece in self.manual_overrides.items():
+                if piece is None:
+                    cur_map.pop(square, None)
+                else:
+                    cur_map[square] = piece
+                r, c = square_to_cell(square, wb)
+                info = res["grid"][r][c]
+                info.occupied = piece is not None
+                info.color = ("w" if piece.isupper() else "b") if piece else None
+                info.piece = piece.upper() if piece else None
+                info.conf = 1.0
+                info.forced = False
+                info.scores = ({info.piece: 1.0,
+                                next((p for p in "PNBRQK" if p != info.piece), "P"): 0.0}
+                               if piece else None)
+            self._last_grid = res["grid"]
+
+            b = res["board"]
+            if self.tracker.pending is not None and not snapshot:
+                best, fen, status = None, None, "Waiting for the board position to stay still..."
+            else:
+                best, fen, status = self._suggest(
+                    cur_map, wb, side, wait=2 if snapshot else 0,
+                    assume_castling=assume_castling)
+            arrow, best_out = None, None
+            if best:
+                from .engine import eval_text, white_share
+
+                def center(sq):
+                    r, c = square_to_cell(sq, wb)
+                    x, y, w, h = b.cell_rect(r, c)
+                    return x + w / 2, y + h / 2
+
+                (x1, y1), (x2, y2) = center(best["from"]), center(best["to"])
+                arrow = [round(x1), round(y1), round(x2), round(y2)]
+                best_out = {"san": best["san"], "from": best["from"], "to": best["to"],
+                            "eval": eval_text(best), "share": white_share(best)}
+            changed = []
+            for sq in sorted(self.position.changed):
+                r, c = square_to_cell(sq, wb)
+                changed.append(list(b.cell_rect(r, c)))
+            if fen is None:
+                if self.position.stm is not None:
+                    fen = self.position.fen(cur_map, self.position.stm,
+                                            assume_castling=assume_castling)
+                elif side == "off":
+                    fen = self.position.fen(cur_map, "w",
+                                            assume_castling=assume_castling)
+            return {
+                "found": True,
+                "board": {"x": b.x, "y": b.y, "w": b.w, "h": b.h},
+                "img": {"w": int(img.shape[1]), "h": int(img.shape[0])},
+                "white_bottom": bool(wb),
+                "map": cur_map,
+                "fen": fen,
+                "stm": self.position.stm,
+                "castling_assumed": self.position.castling_assumed and assume_castling,
+                "changed": changed,
+                "changed_names": sorted(self.position.changed),
+                "arrow": arrow,
+                "best": best_out,
+                "status": status,
+                "notes": notes,
+                "lichess": lichess_url(fen) if fen else None,
+                "pieces": self.templates.source,
+                "engine": self.engine_msg,
+            }
+
+    # ---------------- teaching ----------------
+    def correct_square(self, square, piece):
+        try:
+            square = chess.square_name(chess.parse_square(square.lower()))
+        except (AttributeError, ValueError):
+            return {"ok": False, "message": "Square must be a1 through h8."}
+        if piece not in (None, "", *"PNBRQKpnbrqk"):
+            return {"ok": False, "message": "Piece must be empty or a chess piece symbol."}
+        with self.lock:
+            self.manual_overrides[square] = piece or None
+            return {"ok": True, "message": f"Correction saved for {square}."}
+
+    def learn_start(self, img) -> dict:
+        with self.lock:
+            res = process(img, self.templates, "auto", None)
+            if res is None:
+                return {"ok": False, "message": "I cannot see a chess board."}
+            self._activate_style(self._style_id(res["board"]))
+            try:
+                t, wb = calibrate(img, res["board"])
+            except ValueError as e:
+                return {"ok": False, "message": str(e)}
+            self.learned = self._merge_samples(self.learned, t.data)
+            self._save_learned()
+            self._rebuild(self.active_style)
+            self.tracker.reset()
+            self.position.reset()
+            return {"ok": True, "message": "Learned the pieces from the starting position."}
+
+    def learn_fen(self, img, fen) -> dict:
+        with self.lock:
+            res = process(img, self.templates, "auto", None)
+            if res is None:
+                return {"ok": False, "message": "I cannot see a chess board."}
+            self._activate_style(self._style_id(res["board"]))
+            try:
+                data, wb, n = learn_from_fen(img, res["board"], fen, self.learned)
+            except ValueError as e:
+                return {"ok": False, "message": str(e)}
+            self.learned = data
+            self._save_learned()
+            self._rebuild(self.active_style)
+            self.tracker.reset()
+            self.position.reset()
+            return {"ok": True, "message": f"Learned {n} pieces from this position."}
+
+    def preview_fen(self, img, fen) -> dict:
+        with self.lock:
+            res = process(img, self.templates, "auto", None)
+            if res is None:
+                return {"ok": False, "message": "I cannot see a chess board."}
+            self._activate_style(self._style_id(res["board"]))
+            try:
+                _data, _wb, count = learn_from_fen(img, res["board"], fen, self.learned)
+            except ValueError as exc:
+                return {"ok": False, "message": str(exc)}
+            return {"ok": True, "message": f"Preview: {count} piece samples will be learned.",
+                    "placement": fen.split()[0], "samples": count}
+
+    def forget(self, which="learned") -> dict:
+        with self.lock:
+            targets = {"learned": (LEARNED,), "custom": (CUSTOM_TEMPLATES,)}
+            if which not in targets:
+                return {"ok": False, "message": "Choose learned or custom templates to forget."}
+            for path in targets[which]:
+                if os.path.exists(path):
+                    os.remove(path)
+            if which == "learned":
+                self.learned_styles.clear()
+                self.learned = {}
+                if os.path.isdir(self._style_dir()):
+                    for name in os.listdir(self._style_dir()):
+                        if name.endswith(".npz"):
+                            os.remove(os.path.join(self._style_dir(), name))
+            self._rebuild(self.active_style)
+            self.tracker.reset()
+            self.position.reset()
+            return {"ok": True, "message": f"Forgot {which} piece templates."}
+
+
+# --------------------------------------------------------------------------
+# HTTP
+# --------------------------------------------------------------------------
+class Handler(BaseHTTPRequestHandler):
+    app: App = None
+    access_token: str | None = None
+
+    def log_message(self, *a):
+        pass
+
+    def _authorized(self) -> bool:
+        if self.access_token is None:
+            return True
+        cookies = SimpleCookie()
+        try:
+            cookies.load(self.headers.get("Cookie", ""))
+        except CookieError:
+            return False
+        cookie = cookies.get("chess_access")
+        return bool(cookie and secrets.compare_digest(cookie.value, self.access_token))
+
+    def _valid_request_origin(self) -> bool:
+        raw_host = self.headers.get("Host", "")
+        try:
+            host_url = urlparse("//" + raw_host)
+            host_name, host_port = host_url.hostname, host_url.port
+        except ValueError:
+            return False
+        allowed = {"localhost", "127.0.0.1"}
+        lan = _lan_ipv4()
+        if lan:
+            allowed.add(lan)
+        if host_name not in allowed or host_port != self.server.server_port:
+            return False
+        origin = self.headers.get("Origin")
+        if not origin:
+            return True
+        parsed = urlparse(origin)
+        try:
+            return (parsed.scheme == "http" and parsed.hostname == host_name
+                    and parsed.port == host_port and not parsed.username and not parsed.password)
+        except ValueError:
+            return False
+
+    def _request_allowed(self, post=False) -> bool:
+        if not self._valid_request_origin():
+            self._json({"error": "invalid Host or Origin"}, 403)
+            return False
+        if post and self.headers.get(POST_HEADER) != POST_HEADER_VALUE:
+            self._json({"error": f"{POST_HEADER} header required"}, 403)
+            return False
+        return True
+
+    def _send(self, code, body: bytes, ctype="application/json"):
+        self.send_response(code)
+        self.send_header("Content-Type", ctype)
+        self.send_header("Content-Length", str(len(body)))
+        self.send_header("Cache-Control", "no-store")
+        self.end_headers()
+        self.wfile.write(body)
+
+    def _json(self, obj, code=200):
+        self._send(code, json.dumps(obj).encode())
+
+    def do_GET(self):
+        if not self._request_allowed():
+            return
+        parsed = urlparse(self.path)
+        path = parsed.path
+        if path in ("/", "/index.html"):
+            if self.access_token is not None and not self._authorized():
+                query = parse_qs(parsed.query)
+                supplied = query.get("token", [""])[0]
+                if not secrets.compare_digest(supplied, self.access_token):
+                    return self._send(403, b"Open the LAN access URL printed by the server.",
+                                      "text/plain; charset=utf-8")
+                self.send_response(303)
+                self.send_header("Location", "/")
+                self.send_header("Set-Cookie",
+                                 f"chess_access={self.access_token}; HttpOnly; SameSite=Strict; Path=/")
+                self.send_header("Cache-Control", "no-store")
+                self.send_header("Content-Length", "0")
+                self.end_headers()
+                return
+            with open(os.path.join(WEB_DIR, "index.html"), "rb") as f:
+                self._send(200, f.read(), "text/html; charset=utf-8")
+        elif path == "/api/status":
+            if not self._authorized():
+                return self._json({"error": "LAN access token required"}, 403)
+            self._json({"engine": self.app.engine_msg, "pieces": self.app.templates.source})
+        else:
+            self._send(404, b"not found", "text/plain")
+
+    def do_POST(self):
+        if not self._request_allowed(post=True):
+            return
+        if not self._authorized():
+            return self._json({"error": "LAN access token required"}, 403)
+        u = urlparse(self.path)
+        q = {k: v[0] for k, v in parse_qs(u.query, keep_blank_values=True).items()}
+        if self.headers.get("Transfer-Encoding") is not None:
+            return self._json({"error": "transfer encoding is not supported"}, 400)
+        raw_length = self.headers.get("Content-Length", "0")
+        if not raw_length.isdecimal():
+            return self._json({"error": "invalid content length"}, 400)
+        n = int(raw_length)
+        if n > MAX_BODY:
+            return self._json({"error": "too big"}, 413)
+        body = self.rfile.read(n) if n else b""
+        if len(body) != n:
+            return self._json({"error": "incomplete request body"}, 400)
+        try:
+            if u.path == "/api/reset":
+                return self._json(self.app.forget(q.get("which", "learned")))
+            if u.path == "/api/correct":
+                if "piece" not in q:
+                    return self._json({"ok": False, "message": "Piece value is required."}, 400)
+                return self._json(self.app.correct_square(q.get("square", ""), q.get("piece")))
+            try:
+                with Image.open(io.BytesIO(body)) as uploaded:
+                    if uploaded.width * uploaded.height > MAX_IMAGE_PIXELS:
+                        return self._json({"error": "image dimensions are too large"}, 413)
+            except Image.DecompressionBombError:
+                return self._json({"error": "image dimensions are too large"}, 413)
+            except (UnidentifiedImageError, OSError):
+                return self._json({"error": "bad image"}, 400)
+            img = cv2.imdecode(np.frombuffer(body, np.uint8), cv2.IMREAD_COLOR)
+            if img is None:
+                return self._json({"error": "bad image"}, 400)
+            if u.path == "/api/analyze":
+                return self._json(self.app.analyze(
+                    img, q.get("side", "bottom"), q.get("orient", "auto"),
+                    snapshot=q.get("snapshot") == "1",
+                    assume_castling=q.get("castling", "1") != "0"))
+            if u.path == "/api/learn":
+                if q.get("mode") == "fen":
+                    if q.get("preview") == "1":
+                        return self._json(self.app.preview_fen(img, q.get("fen", "")))
+                    return self._json(self.app.learn_fen(img, q.get("fen", "")))
+                return self._json(self.app.learn_start(img))
+            self._json({"error": "unknown endpoint"}, 404)
+        except Exception as e:                         # never kill the server on one bad frame
+            import traceback
+            traceback.print_exc()
+            self._json({"error": str(e)}, 500)
+
+
+def make_server(app: App, port=8000, tries=20, host="127.0.0.1", access_token=None):
+    Handler.app = app
+    Handler.access_token = access_token
+
+    class TimedHTTPServer(ThreadingHTTPServer):
+        daemon_threads = True
+
+        def get_request(self):
+            request, address = super().get_request()
+            request.settimeout(SOCKET_TIMEOUT)
+            return request, address
+
+    for p in range(port, port + tries):
+        try:
+            server = TimedHTTPServer((host, p), Handler)
+            return server, server.server_address[1]
+        except OSError:
+            continue
+    raise SystemExit(f"No free port found near {port}.")
+
+
+def _lan_ipv4() -> str | None:
+    """Find the IPv4 address selected for the default network route without sending data."""
+    sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    try:
+        sock.connect(("192.0.2.1", 80))
+        address = sock.getsockname()[0]
+        return address if not ipaddress.ip_address(address).is_loopback else None
+    except OSError:
+        return None
+    finally:
+        sock.close()
+
+
+def run(args):
+    app = App(getattr(args, "stockfish", None), getattr(args, "think", 0.4),
+              getattr(args, "threads", 2), getattr(args, "stable", 2))
+    server = None
+    try:
+        host = getattr(args, "host", "127.0.0.1")
+        try:
+            is_loopback = ipaddress.ip_address(host).is_loopback
+        except ValueError:
+            is_loopback = host.lower() == "localhost"
+        access_token = None if is_loopback else secrets.token_urlsafe(24)
+        server, port = make_server(app, getattr(args, "port", 8000), host=host,
+                                   access_token=access_token)
+        local_host = "localhost" if host == "0.0.0.0" else host
+        url = f"http://{local_host}:{port}"
+        if access_token:
+            url += f"/?token={access_token}"
+        print(f"Chess board reader is running at {url}")
+        if access_token:
+            lan_host = _lan_ipv4() if host == "0.0.0.0" else host
+            if lan_host:
+                print(f"Phone access URL (same Wi-Fi): http://{lan_host}:{port}/?token={access_token}")
+            else:
+                print("LAN access is enabled. Find this computer's Wi-Fi IPv4 address and open:")
+                print(f"http://<laptop-wifi-ip>:{port}/?token={access_token}")
+            print("Keep this URL private. Do not forward this port on your router.")
+        print(app.engine_msg or "Hints off")
+        print("Open the local address in a desktop browser or the phone URL on the same Wi-Fi.")
+        if not getattr(args, "no_browser", False):
+            threading.Timer(0.8, lambda: webbrowser.open(url)).start()
+        try:
+            server.serve_forever()
+        except KeyboardInterrupt:
+            pass
+    finally:
+        if server is not None:
+            server.server_close()
+        app.close()
+    return 0
