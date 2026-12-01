@@ -197,6 +197,14 @@ python -m pip install -r requirements-dev.txt
 python -m pytest
 ```
 
+## CI and production releases
+
+Pull requests and pushes to `pre-prod` and `production` run the test suite on Python 3.10 and 3.12.
+When a commit reaches `production` and both test jobs pass, GitHub automatically creates a release
+tagged `prod-N` with generated release notes and source archives. Promote changes by merging
+`pre-prod` into `production`; this creates a release only after the production tests pass. This
+workflow creates GitHub releases; it does not deploy the app to a server.
+
 ```bash
 python tools/make_test_board.py test.png --theme brown --flip --fen "<fen>"
 python main.py image test.png
