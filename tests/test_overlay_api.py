@@ -1,0 +1,106 @@
+import io
+import json
+import signal
+import threading
+import urllib.error
+import urllib.request
+from email.message import Message
+from types import SimpleNamespace
+from unittest.mock import PropertyMock, patch
+
+from chessvision import webapp
+
+
+POST_HEADERS = {"X-Requested-With": "ChessBoardReader"}
+
+
+class FakeProcess:
+    def __init__(self):
+        self.stdout = io.StringIO()
+        self.returncode = None
+        self.signals = []
+
+    def poll(self):
+        return self.returncode
+
+    def send_signal(self, value):
+        self.signals.append(value)
+        self.returncode = 0
+
+    def wait(self, timeout=None):
+        return self.returncode
+
+
+def test_overlay_launches_existing_mac_command_and_stops_cleanly():
+    process = FakeProcess()
+    with patch.object(webapp.App, "overlay_supported",
+                      new_callable=PropertyMock, return_value=True):
+        with patch("chessvision.engine.find_stockfish", return_value=None):
+            app = webapp.App()
+        try:
+            with patch("chessvision.webapp.subprocess.Popen", return_value=process) as popen:
+                started = app.start_overlay()
+                command = popen.call_args.args[0]
+                assert command[-4:] == ["overlay", "--side", "bottom", "--panel"]
+                assert popen.call_args.kwargs["start_new_session"]
+                assert started["running"]
+                assert app.overlay_status()["running"]
+
+                stopped = app.stop_overlay()
+                assert process.signals == [signal.SIGINT]
+                assert not stopped["running"]
+        finally:
+            app.close()
+
+
+def test_overlay_controls_are_limited_to_localhost():
+    handler = object.__new__(webapp.Handler)
+    handler.client_address = ("192.168.1.40", 54321)
+    handler.headers = Message()
+    handler.headers["Host"] = "localhost:8765"
+    handler.server = SimpleNamespace(server_port=8765)
+    assert not handler._local_overlay_request()
+
+    handler.client_address = ("127.0.0.1", 54321)
+    assert handler._local_overlay_request()
+
+
+def test_overlay_api_explains_mac_limit_and_rejects_bad_side():
+    with patch.object(webapp.App, "overlay_supported",
+                      new_callable=PropertyMock, return_value=False):
+        with patch("chessvision.engine.find_stockfish", return_value=None):
+            app = webapp.App()
+        server, port = webapp.make_server(app, 0)
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        base = f"http://127.0.0.1:{port}"
+        try:
+            with urllib.request.urlopen(base + "/api/overlay/status") as response:
+                status = json.loads(response.read())
+            assert not status["supported"] and status["local_control"]
+            assert status["engine_available"] == (app.engine is not None)
+
+            invalid = urllib.request.Request(
+                base + "/api/overlay/start?side=invalid", data=b"",
+                headers=POST_HEADERS, method="POST",
+            )
+            try:
+                urllib.request.urlopen(invalid)
+                raise AssertionError("Invalid overlay side should be rejected.")
+            except urllib.error.HTTPError as error:
+                assert error.code == 400
+
+            unsupported = urllib.request.Request(
+                base + "/api/overlay/start?side=bottom", data=b"",
+                headers=POST_HEADERS, method="POST",
+            )
+            try:
+                urllib.request.urlopen(unsupported)
+                raise AssertionError("Overlay start should fail clearly off macOS.")
+            except urllib.error.HTTPError as error:
+                assert error.code == 501
+        finally:
+            server.shutdown()
+            thread.join(timeout=2)
+            server.server_close()
+            app.close()

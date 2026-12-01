@@ -3,73 +3,239 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Chess Board Reader</title>
+<title>ChessVision | Local Chess Helper</title>
 <style>
-:root{--bg:#f6f7f9;--card:#fff;--ink:#1f2933;--mut:#6b7785;--acc:#2563eb;--ok:#16a34a;--warn:#b45309;--line:#e3e7ec;--l:#eeeed2;--d:#769656}
-@media (prefers-color-scheme:dark){:root{--bg:#15181c;--card:#1f2328;--ink:#e8ecf0;--mut:#9aa6b2;--line:#323a43}}
-*{box-sizing:border-box}
-body{margin:0;font:16px/1.45 system-ui,-apple-system,Segoe UI,sans-serif;background:var(--bg);color:var(--ink)}
-header{padding:14px 20px;border-bottom:1px solid var(--line);background:var(--card)}
-header h1{margin:0;font-size:20px}
-main{max-width:1180px;margin:0 auto;padding:16px;display:grid;grid-template-columns:minmax(0,1.5fr) minmax(300px,1fr);gap:16px}
-@media (max-width:900px){main{grid-template-columns:1fr}}
-@media (max-width:520px){main{padding:10px;gap:10px}.card{padding:12px}.row{gap:8px}}
-.card{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:14px}
-.card h2{margin:0 0 8px;font-size:16px}
-button{font:inherit;border:0;border-radius:8px;padding:10px 16px;background:var(--acc);color:#fff;cursor:pointer}
-button.sec{background:transparent;color:var(--ink);border:1px solid var(--line)}
-button:disabled{opacity:.5;cursor:default}
-select,input[type=text]{font:inherit;padding:8px;border-radius:8px;border:1px solid var(--line);background:var(--card);color:var(--ink);max-width:100%}
-.row{display:flex;gap:10px;flex-wrap:wrap;align-items:center;margin:8px 0}
-.mut{color:var(--mut);font-size:14px}
-ol{margin:6px 0 0 18px;padding:0}
-#view{width:100%;border-radius:8px;background:#0003;display:block}
-#photoCanvas{width:100%;height:auto;display:block;touch-action:manipulation;border-radius:8px}
-#puzzleBoard{display:grid;grid-template-columns:repeat(8,1fr);max-width:360px;aspect-ratio:1;border-radius:6px;overflow:hidden}
-#empty{padding:40px 10px;text-align:center;color:var(--mut)}
-#status{font-weight:600;min-height:24px}
-#best{font-size:28px;font-weight:700;color:var(--ok);min-height:36px}
-.boardwrap{display:flex;gap:8px;align-items:stretch}
-#bar{width:14px;background:#222;border-radius:4px;position:relative;overflow:hidden;flex:none}
-#barw{position:absolute;left:0;right:0;bottom:0;background:#f2f2f2;height:50%}
-#boardArea{position:relative;flex:1;min-width:0;aspect-ratio:1}
-#board{display:grid;grid-template-columns:repeat(8,1fr);width:100%;height:100%;border-radius:6px;overflow:hidden}
-#boardArrow{position:absolute;inset:0;width:100%;height:100%;pointer-events:none}
-#boardArrow line{stroke:#16a34a;stroke-width:.14;stroke-linecap:round}
-#moveArrowHead{fill:#16a34a}
-.sq{position:relative;display:flex;align-items:center;justify-content:center;font-size:clamp(20px,5vw,42px);line-height:1;user-select:none}
-.sq.l{background:var(--l)}.sq.d{background:var(--d)}
-.sq.ch::after,.sq.bm::after{content:"";position:absolute;inset:0}
-.sq.ch::after{background:rgba(250,204,21,.45)}
-.sq.bm::after{background:rgba(34,197,94,.55)}
-.sq i{position:absolute;left:2px;top:1px;font:10px system-ui;opacity:.55;font-style:normal;color:#000}
-.pw{color:#fff;text-shadow:0 0 2px #000,0 0 2px #000,0 0 3px #000}.pb{color:#111}
-.sq span{position:relative;z-index:1}
-code{word-break:break-all;font-size:13px}
-details{margin-top:10px}summary{cursor:pointer}
-.ok{color:var(--ok)}.bad{color:#dc2626}
+:root {
+  color-scheme: light;
+  --bg: #f3f5f9;
+  --card: #fff;
+  --ink: #172033;
+  --mut: #647087;
+  --acc: #3156d3;
+  --ok: #16834a;
+  --line: #e0e5ef;
+  --l: #eeeed2;
+  --d: #769656;
+}
+@media (prefers-color-scheme:dark) {
+  :root {
+    color-scheme: dark;
+    --bg: #121722;
+    --card: #1d2533;
+    --ink: #edf2fb;
+    --mut: #aab5c7;
+    --line: #344055;
+  }
+}
+* { box-sizing: border-box; }
+body {
+  margin: 0;
+  font: 16px/1.5 system-ui, -apple-system, Segoe UI, sans-serif;
+  background: var(--bg);
+  color: var(--ink);
+}
+header { background: #17233c; color: #fff; }
+.topbar {
+  max-width: 1240px;
+  margin: auto;
+  padding: 18px 22px;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+.brandmark {
+  width: 42px;
+  height: 42px;
+  border-radius: 12px;
+  display: grid;
+  place-items: center;
+  background: #304777;
+  font-size: 25px;
+}
+.topbar h1 { margin: 0; font-size: 19px; line-height: 1.2; }
+.topbar p { margin: 3px 0 0; color: #c6d1e5; font-size: 13px; }
+.local-badge {
+  margin-left: auto;
+  padding: 6px 10px;
+  border: 1px solid #536585;
+  border-radius: 999px;
+  color: #dce7f8;
+  font-size: 12px;
+}
+main {
+  max-width: 1240px;
+  margin: 0 auto;
+  padding: 28px 22px 48px;
+  display: grid;
+  grid-template-columns: minmax(0, 1.08fr) minmax(320px, .92fr);
+  gap: 22px;
+  align-items: start;
+}
+.hero { margin: 0 0 16px; }
+.eyebrow {
+  color: var(--acc);
+  font-size: 12px;
+  font-weight: 750;
+  letter-spacing: .08em;
+  text-transform: uppercase;
+}
+.hero h2 { margin: 4px 0; font-size: clamp(23px, 3vw, 30px); letter-spacing: -.03em; }
+.hero p { margin: 0; color: var(--mut); }
+.card {
+  background: var(--card);
+  border: 1px solid var(--line);
+  border-radius: 16px;
+  padding: 20px;
+  box-shadow: 0 8px 24px rgba(27, 39, 67, .06);
+}
+.card h2 { margin: 0 0 8px; font-size: 18px; }
+.mode-card { margin-bottom: 16px; border-top: 4px solid var(--acc); }
+.mode-card.overlay-choice { border-top-color: var(--ok); }
+.mode-head { display: flex; align-items: flex-start; gap: 12px; }
+.mode-number {
+  width: 34px;
+  height: 34px;
+  flex: none;
+  display: grid;
+  place-items: center;
+  border-radius: 10px;
+  background: #edf1ff;
+  color: var(--acc);
+  font-weight: 750;
+}
+.overlay-choice .mode-number { background: #e7f6ed; color: var(--ok); }
+.mode-copy { flex: 1; min-width: 0; }
+.mode-copy p { margin: 0; color: var(--mut); }
+button {
+  font: inherit;
+  font-weight: 650;
+  border: 0;
+  border-radius: 10px;
+  padding: 11px 16px;
+  background: var(--acc);
+  color: #fff;
+  cursor: pointer;
+  transition: filter .15s, transform .15s;
+}
+button:hover:not(:disabled) { filter: brightness(1.08); transform: translateY(-1px); }
+button.sec { background: var(--card); color: var(--ink); border: 1px solid var(--line); }
+button.overlay-button { background: var(--ok); }
+button.danger-button { background: #b8323c; }
+button:disabled { opacity: .48; cursor: default; transform: none; }
+select, input[type=text], input[type=file] {
+  font: inherit;
+  padding: 9px;
+  border-radius: 9px;
+  border: 1px solid var(--line);
+  background: var(--card);
+  color: var(--ink);
+  max-width: 100%;
+}
+input[type=checkbox] { accent-color: var(--acc); }
+.row { display: flex; gap: 10px; flex-wrap: wrap; align-items: center; margin: 12px 0 0; }
+.row label { display: inline-flex; gap: 6px; align-items: center; }
+.mut { color: var(--mut); font-size: 14px; }
+.helper { margin: 12px 0 0; }
+.status-line { min-height: 22px; margin-top: 10px; font-size: 14px; }
+.status-line.error { color: #d14343; }
+.status-line.success { color: var(--ok); }
+.choice-divider { margin: 8px 0 12px; color: var(--mut); font-size: 13px; }
+.board-heading { justify-content: space-between; }
+.board-heading h2 { margin: 0; }
+details { margin-top: 14px; }
+summary { cursor: pointer; font-weight: 650; }
+#view { display: block; width: 100%; border-radius: 10px; background: #0003; }
+#photoCanvas { display: block; width: 100%; height: auto; border-radius: 10px; touch-action: manipulation; }
+#puzzleBoard {
+  display: grid;
+  grid-template-columns: repeat(8, 1fr);
+  max-width: 360px;
+  aspect-ratio: 1;
+  border-radius: 8px;
+  overflow: hidden;
+}
+#empty { padding: 40px 10px; text-align: center; color: var(--mut); }
+#status { min-height: 24px; font-weight: 650; }
+#best { min-height: 36px; color: var(--ok); font-size: 25px; font-weight: 750; }
+.boardwrap { display: flex; gap: 8px; align-items: stretch; margin: 10px 0; }
+#bar { position: relative; flex: none; width: 14px; overflow: hidden; border-radius: 4px; background: #222; }
+#barw { position: absolute; right: 0; bottom: 0; left: 0; height: 50%; background: #f2f2f2; }
+#boardArea { position: relative; flex: 1; min-width: 0; aspect-ratio: 1; }
+#board { display: grid; width: 100%; height: 100%; grid-template-columns: repeat(8, 1fr); border-radius: 8px; overflow: hidden; }
+#boardArrow { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
+#boardArrow line { stroke: #16834a; stroke-width: .14; stroke-linecap: round; }
+#moveArrowHead { fill: #16834a; }
+.sq { position: relative; display: flex; align-items: center; justify-content: center; font-size: clamp(20px, 5vw, 42px); line-height: 1; user-select: none; }
+.sq.l { background: var(--l); }
+.sq.d { background: var(--d); }
+.sq.ch::after, .sq.bm::after { position: absolute; inset: 0; content: ""; }
+.sq.ch::after { background: rgba(250, 204, 21, .45); }
+.sq.bm::after { background: rgba(34, 197, 94, .55); }
+.sq i { position: absolute; top: 1px; left: 2px; color: #000; font: 10px system-ui; opacity: .55; }
+.pw { color: #fff; text-shadow: 0 0 2px #000, 0 0 3px #000; }
+.pb { color: #111; }
+.sq span { position: relative; z-index: 1; }
+code { word-break: break-all; font-size: 13px; }
+.ok { color: var(--ok); }
+.bad { color: #dc2626; }
+@media (max-width: 900px) { main { grid-template-columns: 1fr; } }
+@media (max-width: 520px) {
+  .topbar { padding: 14px; }
+  main { gap: 14px; padding: 20px 12px 36px; }
+  .card { padding: 16px; }
+  .local-badge { font-size: 10px; }
+  .row button { width: 100%; }
+  .board-heading { flex-direction: column; align-items: flex-start; }
+}
 </style>
 </head>
 <body>
-<header><h1>♞ Chess Board Reader</h1></header>
+<header>
+  <div class="topbar">
+    <div class="brandmark" aria-hidden="true">♞</div>
+    <div><h1>ChessVision</h1><p>Your local chessboard helper</p></div>
+    <span class="local-badge">LOCAL APP · NO CLOUD SYNC</span>
+  </div>
+</header>
 <main>
   <section>
-    <div class="card">
-      <h2>Start here</h2>
-      <p class="mut">This page runs on your computer. Pick one way to show it a chessboard:</p>
-      <ol>
-        <li>On a computer, click <b>Share screen</b> and choose the tab with your chessboard.</li>
-        <li>Or choose a screenshot/photo. For a real board, use <b>Take board photo</b>.</li>
-        <li>Wait a moment. The board and move suggestion will appear on the right.</li>
-      </ol>
+    <div class="hero">
+      <div class="eyebrow">Choose how to use ChessVision</div>
+      <h2>See your next chess move</h2>
+      <p>Pick one option. Your pictures and saved games stay on this ChessVision computer.</p>
+    </div>
+    <div class="card mode-card overlay-choice" id="overlayCard" hidden>
+      <div class="mode-head">
+        <div class="mode-number">01</div>
+        <div class="mode-copy">
+          <h2>Show hints on your chessboard</h2>
+          <p>Draw the move right over your chess app. Mac only.</p>
+        </div>
+      </div>
+      <div class="row">
+        <button class="overlay-button" id="overlayStart">Start on-screen hints</button>
+        <button class="danger-button" id="overlayStop" hidden>Stop on-screen hints</button>
+      </div>
+      <div class="choice-divider">A small panel lets you choose White, Black, or Off. Allow Screen Recording if macOS asks.</div>
+      <div class="status-line" id="overlayMessage" role="status" aria-live="polite"></div>
+    </div>
+    <div class="card mode-card">
+      <div class="mode-head">
+        <div class="mode-number">02</div>
+        <div class="mode-copy">
+          <h2>Analyze a board on this page</h2>
+          <p>Share a browser tab or choose a saved picture. The result appears beside it.</p>
+        </div>
+      </div>
       <div class="row">
         <button id="go">Share screen</button>
         <button id="upload" class="sec" type="button">Choose screenshot</button>
         <input id="imageFile" type="file" accept="image/*" hidden>
         <button id="physicalUpload" class="sec" type="button">Take board photo</button>
         <input id="physicalFile" type="file" accept="image/*" capture="environment" hidden>
-        <button id="stop" class="sec" disabled>Stop</button>
+        <button id="stop" class="sec" disabled>Stop sharing</button>
       </div>
+      <p class="mut helper">For a real board, take a photo and tap its four corners. Move hints need Stockfish.</p>
       <details>
         <summary>More settings</summary>
         <div class="row">
@@ -87,7 +253,6 @@ details{margin-top:10px}summary{cursor:pointer}
           <label><input id="castling" type="checkbox" checked> Assume castling is allowed if the king and rook are home</label>
         </div>
       </details>
-      <p class="mut">Move suggestions need Stockfish. Use them to learn and practice, not in rated games.</p>
     </div>
     <div class="card" id="physicalCard" style="margin-top:16px" hidden>
       <h2>Align physical board</h2>
@@ -99,7 +264,7 @@ details{margin-top:10px}summary{cursor:pointer}
       <div id="physicalMessage" class="mut"></div>
     </div>
     <div class="card" style="margin-top:16px">
-      <h2>What I see</h2>
+      <h2>Shared picture</h2>
       <div id="empty">Nothing yet. Click <b>Share screen</b> or choose a screenshot.</div>
       <canvas id="view" hidden></canvas>
     </div>
@@ -107,9 +272,9 @@ details{margin-top:10px}summary{cursor:pointer}
 
   <section>
     <div class="card">
-      <div class="row" style="justify-content:space-between;margin-top:0">
-        <h2>Chessboard</h2>
-        <label><input id="showSuggestion" type="checkbox" checked> Show suggested move</label>
+      <div class="row board-heading" style="margin-top:0">
+        <h2>Analysis result</h2>
+        <label><input id="showSuggestion" type="checkbox" checked> Show move on this board</label>
       </div>
       <div id="status">Waiting...</div>
       <div id="best"></div>
@@ -209,6 +374,7 @@ const video = document.createElement('video'); video.muted = true; video.playsIn
 const cap = document.createElement('canvas');
 const view = $('view');
 let stream = null, running = false, starting = false, last = null, lastBlob = null, pendingTeach = null;
+let overlayPoll = null, overlayEngineAvailable = null;
 const timerWorker = new Worker(URL.createObjectURL(new Blob(
   ['setInterval(() => postMessage(0), 350);'], {type:'text/javascript'})));
 const G = {K:'♚',Q:'♛',R:'♜',B:'♝',N:'♞',P:'♟'};
@@ -402,7 +568,56 @@ async function reanalyzeSnapshot(){
     $('status').textContent = e.message || 'Could not update this position.';
   }
 }
+async function refreshOverlayStatus(){
+  if(overlayPoll)clearTimeout(overlayPoll);
+  try{
+    const status=await responseData(await fetch('/api/overlay/status'));
+    if(!status.supported){$('overlayCard').hidden=true;return;}
+    if(typeof status.engine_available==='boolean')overlayEngineAvailable=status.engine_available;
+    if(overlayEngineAvailable===null){
+      const appStatus=await responseData(await fetch('/api/status'));
+      overlayEngineAvailable=(appStatus.engine||'').startsWith('Stockfish:');
+    }
+    $('overlayCard').hidden=false;
+    $('overlayStart').hidden=status.running;
+    $('overlayStop').hidden=!status.running;
+    $('overlayStart').disabled=!status.local_control;
+    $('overlayStop').disabled=!status.local_control;
+    $('overlayMessage').textContent=status.local_control
+      ?status.message+(overlayEngineAvailable?'':' Move hints need Stockfish.')
+      :'Open this page on the Mac that runs ChessVision to control the screen overlay.';
+    $('overlayMessage').className='status-line'+(status.running?' success':'');
+    if(status.running)overlayPoll=setTimeout(refreshOverlayStatus,1500);
+  }catch(error){
+    $('overlayCard').hidden=false;
+    $('overlayStart').disabled=true;
+    $('overlayStop').hidden=true;
+    $('overlayMessage').textContent=error.message||'Could not check the screen overlay.';
+    $('overlayMessage').className='status-line error';
+  }
+}
+async function controlOverlay(action){
+  const button=action==='start'?$('overlayStart'):$('overlayStop');
+  button.disabled=true;
+  $('overlayMessage').textContent=action==='start'?'Starting the on-screen overlay...':'Stopping the on-screen overlay...';
+  $('overlayMessage').className='status-line';
+  try{
+    const result=await responseData(await fetch('/api/overlay/'+action+
+      (action==='start'?'?side=bottom':''),{
+        method:'POST',body:'',headers:{'X-Requested-With':'ChessBoardReader'}
+      }));
+    $('overlayMessage').textContent=result.message;
+    await refreshOverlayStatus();
+  }catch(error){
+    $('overlayMessage').textContent=error.message||'Could not control the on-screen overlay.';
+    $('overlayMessage').className='status-line error';
+    button.disabled=false;
+  }
+}
 $('go').onclick = start; $('stop').onclick = stop;
+$('overlayStart').onclick=()=>controlOverlay('start');
+$('overlayStop').onclick=()=>controlOverlay('stop');
+refreshOverlayStatus();
 $('upload').onclick = () => $('imageFile').click();
 $('imageFile').onchange = chooseImage;
 $('side').onchange = reanalyzeSnapshot;

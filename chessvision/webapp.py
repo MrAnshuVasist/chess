@@ -12,10 +12,14 @@ import ipaddress
 import json
 import os
 import secrets
+import signal
 import socket
+import subprocess
+import sys
 import threading
 import time
 import webbrowser
+from collections import deque
 from http.cookies import CookieError, SimpleCookie
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, unquote, urlparse
@@ -72,6 +76,9 @@ class App:
         self.engine, self.engine_msg = None, ""
         self.stockfish_path = None
         self.games = GameLibrary()
+        self.overlay_lock = threading.RLock()
+        self.overlay_process = None
+        self.overlay_output = deque(maxlen=40)
         self._start_engine(stockfish, think, threads)
 
     # ---------------- setup ----------------
@@ -160,8 +167,94 @@ class App:
         return review
 
     def close(self):
+        self.stop_overlay()
         if self.engine:
             self.engine.close()
+
+    @property
+    def overlay_supported(self):
+        return sys.platform == "darwin"
+
+    def overlay_status(self):
+        if not self.overlay_supported:
+            return {"supported": False, "running": False,
+                    "message": "The on-screen overlay is available only on macOS."}
+        with self.overlay_lock:
+            process = self.overlay_process
+            output = list(self.overlay_output)
+        if process is None:
+            return {"supported": True, "running": False, "message": "Overlay is stopped."}
+        exit_code = process.poll()
+        if exit_code is None:
+            return {"supported": True, "running": True, "message": "On-screen overlay is running."}
+        with self.overlay_lock:
+            if self.overlay_process is process:
+                self.overlay_process = None
+            output = list(self.overlay_output)
+        message = f"Overlay stopped unexpectedly (exit code {exit_code})."
+        if output:
+            message += " " + " ".join(output[-5:])
+        return {"supported": True, "running": False, "message": message}
+
+    def _read_overlay_output(self, process):
+        if process.stdout is None:
+            return
+        for line in process.stdout:
+            text = line.strip()
+            if text:
+                with self.overlay_lock:
+                    self.overlay_output.append(text)
+
+    def start_overlay(self, side="bottom"):
+        if side not in ("off", "bottom", "white", "black"):
+            raise ValueError("Choose bottom, White, Black, or Off.")
+        if not self.overlay_supported:
+            raise RuntimeError("The on-screen overlay is available only on macOS.")
+        with self.overlay_lock:
+            if self.overlay_process and self.overlay_process.poll() is None:
+                return {"ok": True, "running": True, "message": "On-screen overlay is already running."}
+            self.overlay_output.clear()
+            command = [sys.executable, "-u", os.path.join(ROOT, "main.py"),
+                       "overlay", "--side", side, "--panel"]
+            if self.stockfish_path:
+                command.extend(["--stockfish", self.stockfish_path])
+            try:
+                process = subprocess.Popen(
+                    command, cwd=ROOT, stdin=subprocess.DEVNULL,
+                    stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
+                    bufsize=1, start_new_session=True)
+            except OSError as error:
+                raise RuntimeError(f"Could not start the on-screen overlay: {error}") from error
+            self.overlay_process = process
+            threading.Thread(target=self._read_overlay_output, args=(process,), daemon=True).start()
+        return {"ok": True, "running": True,
+                "message": "On-screen overlay starting. Use its small panel to choose a side."}
+
+    def stop_overlay(self):
+        with self.overlay_lock:
+            process = self.overlay_process
+            if process is None:
+                return {"ok": True, "running": False, "message": "Overlay is already stopped."}
+            if process.poll() is not None:
+                self.overlay_process = None
+                return {"ok": True, "running": False, "message": "On-screen overlay has stopped."}
+            try:
+                process.send_signal(signal.SIGINT)
+            except ProcessLookupError:
+                pass
+        try:
+            process.wait(timeout=3)
+        except subprocess.TimeoutExpired:
+            process.terminate()
+            try:
+                process.wait(timeout=1)
+            except subprocess.TimeoutExpired:
+                process.kill()
+                process.wait()
+        with self.overlay_lock:
+            if self.overlay_process is process:
+                self.overlay_process = None
+        return {"ok": True, "running": False, "message": "On-screen overlay stopped."}
 
     # ---------------- analysis ----------------
     def _orientation(self, res, orient):
@@ -476,6 +569,15 @@ class Handler(BaseHTTPRequestHandler):
             return False
         return True
 
+    def _local_overlay_request(self) -> bool:
+        try:
+            client_ip = ipaddress.ip_address(self.client_address[0])
+            host = urlparse("//" + self.headers.get("Host", ""))
+            return (client_ip.is_loopback and host.hostname in ("localhost", "127.0.0.1")
+                    and host.port == self.server.server_port)
+        except (TypeError, ValueError):
+            return False
+
     def _send(self, code, body: bytes, ctype="application/json"):
         self.send_response(code)
         self.send_header("Content-Type", ctype)
@@ -515,6 +617,13 @@ class Handler(BaseHTTPRequestHandler):
             if not self._authorized():
                 return self._json({"error": "LAN access token required"}, 403)
             self._json({"engine": self.app.engine_msg, "pieces": self.app.templates.source})
+        elif path == "/api/overlay/status":
+            if not self._authorized():
+                return self._json({"error": "LAN access token required"}, 403)
+            status = self.app.overlay_status()
+            status["local_control"] = self._local_overlay_request()
+            status["engine_available"] = self.app.engine is not None
+            self._json(status)
         elif path == "/api/games":
             if not self._authorized():
                 return self._json({"error": "LAN access token required"}, 403)
@@ -548,6 +657,8 @@ class Handler(BaseHTTPRequestHandler):
             return self._json({"error": "LAN access token required"}, 403)
         u = urlparse(self.path)
         q = {k: v[0] for k, v in parse_qs(u.query, keep_blank_values=True).items()}
+        if u.path in ("/api/overlay/start", "/api/overlay/stop") and not self._local_overlay_request():
+            return self._json({"error": "Use the localhost page on this Mac to control the overlay."}, 403)
         if self.headers.get("Transfer-Encoding") is not None:
             return self._json({"error": "transfer encoding is not supported"}, 400)
         raw_length = self.headers.get("Content-Length", "0")
@@ -560,6 +671,16 @@ class Handler(BaseHTTPRequestHandler):
         if len(body) != n:
             return self._json({"error": "incomplete request body"}, 400)
         try:
+            if u.path == "/api/overlay/start":
+                try:
+                    return self._json(self.app.start_overlay(q.get("side", "bottom")))
+                except ValueError as error:
+                    return self._json({"error": str(error)}, 400)
+                except RuntimeError as error:
+                    code = 501 if not self.app.overlay_supported else 503
+                    return self._json({"error": str(error)}, code)
+            if u.path == "/api/overlay/stop":
+                return self._json(self.app.stop_overlay())
             if u.path == "/api/games":
                 try:
                     payload = json.loads(body.decode("utf-8"))
