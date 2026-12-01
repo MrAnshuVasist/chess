@@ -13,6 +13,7 @@ header{padding:14px 20px;border-bottom:1px solid var(--line);background:var(--ca
 header h1{margin:0;font-size:20px}
 main{max-width:1180px;margin:0 auto;padding:16px;display:grid;grid-template-columns:minmax(0,1.5fr) minmax(300px,1fr);gap:16px}
 @media (max-width:900px){main{grid-template-columns:1fr}}
+@media (max-width:520px){main{padding:10px;gap:10px}.card{padding:12px}.row{gap:8px}}
 .card{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:14px}
 .card h2{margin:0 0 8px;font-size:16px}
 button{font:inherit;border:0;border-radius:8px;padding:10px 16px;background:var(--acc);color:#fff;cursor:pointer}
@@ -23,13 +24,19 @@ select,input[type=text]{font:inherit;padding:8px;border-radius:8px;border:1px so
 .mut{color:var(--mut);font-size:14px}
 ol{margin:6px 0 0 18px;padding:0}
 #view{width:100%;border-radius:8px;background:#0003;display:block}
+#photoCanvas{width:100%;height:auto;display:block;touch-action:manipulation;border-radius:8px}
+#puzzleBoard{display:grid;grid-template-columns:repeat(8,1fr);max-width:360px;aspect-ratio:1;border-radius:6px;overflow:hidden}
 #empty{padding:40px 10px;text-align:center;color:var(--mut)}
 #status{font-weight:600;min-height:24px}
 #best{font-size:28px;font-weight:700;color:var(--ok);min-height:36px}
 .boardwrap{display:flex;gap:8px;align-items:stretch}
 #bar{width:14px;background:#222;border-radius:4px;position:relative;overflow:hidden;flex:none}
 #barw{position:absolute;left:0;right:0;bottom:0;background:#f2f2f2;height:50%}
-#board{display:grid;grid-template-columns:repeat(8,1fr);flex:1;aspect-ratio:1;border-radius:6px;overflow:hidden}
+#boardArea{position:relative;flex:1;min-width:0;aspect-ratio:1}
+#board{display:grid;grid-template-columns:repeat(8,1fr);width:100%;height:100%;border-radius:6px;overflow:hidden}
+#boardArrow{position:absolute;inset:0;width:100%;height:100%;pointer-events:none}
+#boardArrow line{stroke:#16a34a;stroke-width:.14;stroke-linecap:round}
+#moveArrowHead{fill:#16a34a}
 .sq{position:relative;display:flex;align-items:center;justify-content:center;font-size:clamp(20px,5vw,42px);line-height:1;user-select:none}
 .sq.l{background:var(--l)}.sq.d{background:var(--d)}
 .sq.ch::after,.sq.bm::after{content:"";position:absolute;inset:0}
@@ -48,52 +55,76 @@ details{margin-top:10px}summary{cursor:pointer}
 <main>
   <section>
     <div class="card">
-      <h2>1. Show me the board</h2>
+      <h2>Start here</h2>
+      <p class="mut">This page runs on your computer. Pick one way to show it a chessboard:</p>
       <ol>
-        <li>On a computer, click <b>Start sharing</b> and pick the browser tab with the chess board.</li>
-        <li>On a phone, choose a board screenshot or photo instead.</li>
-        <li>I read the position and show a move suggestion on this page.</li>
+        <li>On a computer, click <b>Share screen</b> and choose the tab with your chessboard.</li>
+        <li>Or choose a screenshot/photo. For a real board, use <b>Take board photo</b>.</li>
+        <li>Wait a moment. The board and move suggestion will appear on the right.</li>
       </ol>
       <div class="row">
-        <button id="go">Start sharing</button>
-        <button id="upload" class="sec" type="button">Choose screenshot or photo</button>
+        <button id="go">Share screen</button>
+        <button id="upload" class="sec" type="button">Choose screenshot</button>
         <input id="imageFile" type="file" accept="image/*" hidden>
+        <button id="physicalUpload" class="sec" type="button">Take board photo</button>
+        <input id="physicalFile" type="file" accept="image/*" capture="environment" hidden>
         <button id="stop" class="sec" disabled>Stop</button>
-        <label>Best move for
-          <select id="side">
-            <option value="bottom">the side at the bottom</option>
-            <option value="white">White</option>
-            <option value="black">Black</option>
-            <option value="off">nobody (hints off)</option>
-          </select>
-        </label>
-        <label>Board orientation
-          <select id="orient"><option value="auto">Auto</option>
-            <option value="white">White at bottom</option><option value="black">Black at bottom</option></select>
-        </label>
-        <label><input id="castling" type="checkbox" checked> Assume castling rights on home squares</label>
       </div>
-      <div class="mut">Screen sharing works in supported desktop browsers. Phone screen sharing is limited;
-        use a screenshot or photo. To draw the move on the shared tab, install the optional extension and
-        click its toolbar button while viewing that tab. Native macOS overlay is also available.
-        For practice, puzzles and bots—not rated games against people.</div>
+      <details>
+        <summary>More settings</summary>
+        <div class="row">
+          <label>Suggest a move for
+            <select id="side">
+              <option value="bottom">the side at the bottom</option>
+              <option value="white">White</option>
+              <option value="black">Black</option>
+            </select>
+          </label>
+          <label>Board direction
+            <select id="orient"><option value="auto">Auto</option>
+              <option value="white">White at bottom</option><option value="black">Black at bottom</option></select>
+          </label>
+          <label><input id="castling" type="checkbox" checked> Assume castling is allowed if the king and rook are home</label>
+        </div>
+      </details>
+      <p class="mut">Move suggestions need Stockfish. Use them to learn and practice, not in rated games.</p>
+    </div>
+    <div class="card" id="physicalCard" style="margin-top:16px" hidden>
+      <h2>Align physical board</h2>
+      <p class="mut">Tap the board corners clockwise: top-left, top-right, bottom-right, bottom-left.
+        The photo is sent to this local server for perspective correction; it is not saved.</p>
+      <canvas id="photoCanvas"></canvas>
+      <div class="row"><button id="physicalAnalyze" disabled>Rectify and analyze</button>
+        <button id="physicalCancel" class="sec">Cancel</button></div>
+      <div id="physicalMessage" class="mut"></div>
     </div>
     <div class="card" style="margin-top:16px">
       <h2>What I see</h2>
-      <div id="empty">Nothing yet. Click <b>Start sharing</b>.</div>
+      <div id="empty">Nothing yet. Click <b>Share screen</b> or choose a screenshot.</div>
       <canvas id="view" hidden></canvas>
     </div>
   </section>
 
   <section>
     <div class="card">
-      <h2>Result</h2>
+      <div class="row" style="justify-content:space-between;margin-top:0">
+        <h2>Chessboard</h2>
+        <label><input id="showSuggestion" type="checkbox" checked> Show suggested move</label>
+      </div>
       <div id="status">Waiting...</div>
       <div id="best"></div>
       <div class="boardwrap" style="margin-top:8px">
         <div id="bar"><div id="barw"></div></div>
-        <div id="board"></div>
+        <div id="boardArea">
+          <div id="board"></div>
+          <svg id="boardArrow" viewBox="0 0 8 8" aria-hidden="true" hidden>
+            <defs><marker id="moveArrowHead" markerWidth=".8" markerHeight=".8" refX=".65" refY=".4"
+              orient="auto" markerUnits="userSpaceOnUse"><path d="M0 0 L.8 .4 L0 .8 Z"></path></marker></defs>
+            <line x1="0" y1="0" x2="0" y2="0" marker-end="url(#moveArrowHead)"></line>
+          </svg>
+        </div>
       </div>
+      <div class="mut">A green arrow points from the piece to its suggested square.</div>
       <div class="mut" id="notes" style="margin-top:6px"></div>
       <div class="row" style="margin-top:10px">
         <code id="fen">-</code>
@@ -134,6 +165,41 @@ details{margin-top:10px}summary{cursor:pointer}
         <div id="lmsg" class="mut"></div>
       </details>
     </div>
+    <details class="card" style="margin-top:16px">
+      <summary><b>Study past games (optional)</b></summary>
+      <p class="mut">Your games stay on this computer. Import a PGN to review it and practise mistakes.</p>
+      <div class="card" style="margin-top:12px">
+      <h2>Game library</h2>
+      <div class="row">
+        <input id="pgnFile" type="file" accept=".pgn,.txt,text/plain">
+        <button id="importPgn">Import PGN</button>
+      </div>
+      <div class="row">
+        <select id="gameSelect" aria-label="Saved game"></select>
+        <button id="reviewGame" class="sec" disabled>Review game</button>
+        <button id="deleteGame" class="sec" disabled>Delete</button>
+        <button id="exportPgn" class="sec" disabled>Download annotated PGN</button>
+      </div>
+      <div id="gameMessage" class="mut"></div>
+      <div id="reviewSummary"></div>
+      <div id="mistakes"></div>
+      </div>
+      <div class="card" style="margin-top:12px">
+      <h2>Practice a mistake</h2>
+      <div class="row">
+        <select id="puzzleSelect" aria-label="Mistake puzzle"></select>
+        <input id="puzzleMove" type="text" placeholder="Move, e.g. e2e4 or Nf3" size="18">
+        <button id="submitPuzzle" class="sec">Check move</button>
+      </div>
+      <div id="puzzleBoard"></div>
+      <div id="puzzleMessage" class="mut"></div>
+      </div>
+      <div class="card" style="margin-top:12px">
+      <h2>Opening lines</h2>
+      <p class="mut">Your most common first eight half-moves and game results.</p>
+      <div id="openingStats" class="mut"></div>
+      </div>
+    </details>
   </section>
 </main>
 
@@ -194,7 +260,8 @@ async function frameBlob(){
   return lastBlob;
 }
 async function analyzeBlob(blob, snapshot=false){
-  const url = '/api/analyze?side='+$('side').value+'&orient='+$('orient').value+
+  const side = $('showSuggestion').checked ? $('side').value : 'off';
+  const url = '/api/analyze?side='+side+'&orient='+$('orient').value+
     '&castling='+($('castling').checked?'1':'0')+(snapshot?'&snapshot=1':'');
   return responseData(await fetch(url, {method:'POST', body:blob, headers:{'X-Requested-With':'ChessBoardReader'}}));
 }
@@ -269,6 +336,17 @@ function drawBoard(d){
     if(p) h += '<span class="'+(p===p.toUpperCase()?'pw':'pb')+'">'+G[p.toUpperCase()]+'</span>';
     s.innerHTML = h; el.appendChild(s);
   }
+  const svg=$('boardArrow'), line=svg.querySelector('line');
+  if(d.best && $('showSuggestion').checked){
+    const point=square=>{
+      const file=square.charCodeAt(0)-97, rank=Number(square[1])-1;
+      return {x:(wb?file:7-file)+.5,y:(wb?7-rank:rank)+.5};
+    };
+    const from=point(d.best.from), to=point(d.best.to);
+    line.setAttribute('x1',from.x); line.setAttribute('y1',from.y);
+    line.setAttribute('x2',to.x); line.setAttribute('y2',to.y);
+    svg.hidden=false;
+  }else svg.hidden=true;
 }
 function render(d){
   drawView(d);
@@ -289,7 +367,7 @@ function render(d){
   }
   drawBoard(d);
   $('status').textContent = d.status || (d.stm ? ((d.stm==='w'?'White':'Black')+' to move') : 'Board found.');
-  $('best').textContent = d.best ? ('Best: '+d.best.san+'  ('+d.best.eval+')') : '';
+  $('best').textContent = d.best ? ('Suggested move: '+d.best.san+'  ('+d.best.eval+')') : '';
   $('barw').style.height = d.best ? (d.best.share*100)+'%' : '50%';
   $('fen').textContent = d.fen || 'Turn unknown'; $('lichess').href = d.lichess || '#';
   $('notes').textContent = (d.notes||[]).join(' ') +
@@ -328,6 +406,7 @@ $('go').onclick = start; $('stop').onclick = stop;
 $('upload').onclick = () => $('imageFile').click();
 $('imageFile').onchange = chooseImage;
 $('side').onchange = reanalyzeSnapshot;
+$('showSuggestion').onchange = reanalyzeSnapshot;
 $('orient').onchange = reanalyzeSnapshot;
 $('castling').onchange = reanalyzeSnapshot;
 $('copy').onclick = () => { if(last && last.fen) navigator.clipboard.writeText(last.fen); };
@@ -365,6 +444,256 @@ async function forget(which){
 }
 $('forgetLearned').onclick=()=>forget('learned');
 $('forgetCustom').onclick=()=>forget('custom');
+
+const photoCanvas=$('photoCanvas'), photoContext=photoCanvas.getContext('2d');
+let physicalImage=null, physicalBlob=null, physicalCorners=[];
+function redrawPhysicalPhoto(){
+  if(!physicalImage)return;
+  photoContext.drawImage(physicalImage,0,0,photoCanvas.width,photoCanvas.height);
+  physicalCorners.forEach((point,index)=>{
+    photoContext.fillStyle='#ef4444'; photoContext.strokeStyle='#fff'; photoContext.lineWidth=3;
+    photoContext.beginPath(); photoContext.arc(point[0],point[1],9,0,Math.PI*2);
+    photoContext.fill(); photoContext.stroke();
+    photoContext.fillStyle='#fff'; photoContext.font='bold 14px system-ui';
+    photoContext.fillText(String(index+1),point[0]+11,point[1]-9);
+  });
+}
+async function choosePhysicalPhoto(event){
+  const file=event.target.files && event.target.files[0];
+  if(!file)return;
+  if(running)stop();
+  const url=URL.createObjectURL(file), image=new Image();
+  try{
+    image.src=url; await image.decode();
+    const scale=Math.min(1,1800/Math.max(image.naturalWidth,image.naturalHeight));
+    photoCanvas.width=Math.max(1,Math.round(image.naturalWidth*scale));
+    photoCanvas.height=Math.max(1,Math.round(image.naturalHeight*scale));
+    physicalImage=image; physicalCorners=[];
+    redrawPhysicalPhoto();
+    physicalBlob=await new Promise(resolve=>photoCanvas.toBlob(resolve,'image/jpeg',0.92));
+    if(!physicalBlob)throw new Error('Could not read this photo.');
+    $('physicalAnalyze').disabled=true;
+    $('physicalMessage').textContent='Tap the four corners in order.';
+    $('physicalCard').hidden=false;
+    $('physicalCard').scrollIntoView({behavior:'smooth',block:'center'});
+  }catch(e){
+    $('status').textContent=e.message||'Could not load the physical-board photo.';
+  }finally{
+    URL.revokeObjectURL(url); event.target.value='';
+  }
+}
+photoCanvas.addEventListener('click',event=>{
+  if(!physicalImage||physicalCorners.length>=4)return;
+  const rect=photoCanvas.getBoundingClientRect();
+  const x=Math.round((event.clientX-rect.left)*photoCanvas.width/rect.width);
+  const y=Math.round((event.clientY-rect.top)*photoCanvas.height/rect.height);
+  physicalCorners.push([x,y]); redrawPhysicalPhoto();
+  $('physicalMessage').textContent=physicalCorners.length===4
+    ? 'Corners selected. Ready to rectify and analyze.'
+    : `Corner ${physicalCorners.length} selected; tap corner ${physicalCorners.length+1}.`;
+  $('physicalAnalyze').disabled=physicalCorners.length!==4;
+});
+async function analyzePhysicalPhoto(){
+  if(!physicalBlob||physicalCorners.length!==4)return;
+  $('physicalAnalyze').disabled=true; $('physicalMessage').textContent='Rectifying and analyzing locally...';
+  try{
+    const query=new URLSearchParams({
+      corners:JSON.stringify(physicalCorners),
+      side:$('showSuggestion').checked?$('side').value:'off',
+      orient:$('orient').value,
+      castling:$('castling').checked?'1':'0'
+    });
+    const d=await responseData(await fetch('/api/physical/analyze?'+query,{
+      method:'POST',body:physicalBlob,headers:{'X-Requested-With':'ChessBoardReader'}
+    }));
+    if(d.rectified){
+      const image=new Image();
+      image.src='data:image/jpeg;base64,'+d.rectified; await image.decode();
+      cap.width=image.naturalWidth; cap.height=image.naturalHeight;
+      cap.getContext('2d').drawImage(image,0,0);
+      lastBlob=await new Promise(resolve=>cap.toBlob(resolve,'image/jpeg',0.9));
+    }
+    $('physicalCard').hidden=true; render(d);
+  }catch(e){
+    $('physicalMessage').textContent=e.message||'Could not analyze the physical board.';
+    $('physicalAnalyze').disabled=false;
+  }
+}
+$('physicalUpload').onclick=()=>$('physicalFile').click();
+$('physicalFile').onchange=choosePhysicalPhoto;
+$('physicalAnalyze').onclick=analyzePhysicalPhoto;
+$('physicalCancel').onclick=()=>{
+  $('physicalCard').hidden=true; physicalImage=null; physicalBlob=null; physicalCorners=[];
+};
+
+function jsonPost(url,data){
+  return fetch(url,{method:'POST',body:JSON.stringify(data),
+    headers:{'X-Requested-With':'ChessBoardReader','Content-Type':'application/json'}});
+}
+let games=[];
+async function loadGames(){
+  const data=await responseData(await fetch('/api/games'));
+  games=data.games;
+  const select=$('gameSelect'), selected=select.value;
+  select.replaceChildren();
+  if(!data.games.length){
+    const option=document.createElement('option'); option.value=''; option.textContent='No saved games';
+    select.append(option);
+  }else{
+    data.games.forEach(game=>{
+      const option=document.createElement('option'); option.value=game.id;
+      option.textContent=`${game.date||'Undated'} · ${game.white} vs ${game.black} (${game.result})`;
+      select.append(option);
+    });
+    if(data.games.some(game=>game.id===selected))select.value=selected;
+  }
+  const hasGame=Boolean(select.value);
+  $('reviewGame').disabled=!hasGame; $('deleteGame').disabled=!hasGame;
+  $('exportPgn').disabled=!data.games.some(game=>game.id===select.value&&game.reviewed);
+  return data.games;
+}
+async function importPgn(){
+  const file=$('pgnFile').files[0];
+  if(!file){$('gameMessage').textContent='Choose a PGN file first.';return;}
+  $('importPgn').disabled=true; $('gameMessage').textContent='Importing PGN locally...';
+  try{
+    const pgn=await file.text();
+    const saved=await responseData(await jsonPost('/api/games',{pgn}));
+    await loadGames(); $('gameSelect').value=saved.id;
+    $('gameMessage').textContent=`Imported ${saved.white} vs ${saved.black} (${saved.plies} plies).`;
+    $('reviewSummary').replaceChildren(); $('mistakes').replaceChildren();
+    $('exportPgn').disabled=true;
+    await loadOpeningStats();
+  }catch(e){$('gameMessage').textContent=e.message||'Could not import PGN.';}
+  finally{$('importPgn').disabled=false;$('pgnFile').value='';}
+}
+function showReview(review){
+  const mistakes=review.moves.filter(move=>move.loss_cp>=150);
+  $('reviewSummary').textContent=
+    `Reviewed ${review.moves.length} plies · ${mistakes.length} mistakes · ${review.puzzles.length} puzzles`;
+  const list=document.createElement('ul');
+  mistakes.slice(0,20).forEach(move=>{
+    const item=document.createElement('li');
+    item.textContent=`Move ${Math.ceil(move.ply/2)} ${move.turn}: ${move.played_san}; best ${move.best_san||'not available'} (lost ${(move.loss_cp/100).toFixed(1)} pawns)`;
+    list.append(item);
+  });
+  $('mistakes').replaceChildren(list);
+}
+async function reviewSelectedGame(){
+  const id=$('gameSelect').value;
+  if(!id)return;
+  $('reviewGame').disabled=true; $('gameMessage').textContent='Reviewing with Stockfish...';
+  try{
+    const review=await responseData(await fetch(`/api/games/${id}/review`,{
+      method:'POST',body:'',headers:{'X-Requested-With':'ChessBoardReader'}
+    }));
+    showReview(review); $('gameMessage').textContent='Review saved on this computer.';
+    await loadGames(); $('gameSelect').value=id; $('exportPgn').disabled=false; await loadPuzzles();
+  }catch(e){$('gameMessage').textContent=e.message||'Could not review this game.';}
+  finally{$('reviewGame').disabled=!$('gameSelect').value;}
+}
+async function deleteSelectedGame(){
+  const id=$('gameSelect').value;
+  if(!id||!confirm('Delete this saved PGN, review, and related puzzle progress?'))return;
+  try{
+    await responseData(await fetch(`/api/games/${id}/delete`,{
+      method:'POST',body:'',headers:{'X-Requested-With':'ChessBoardReader'}
+    }));
+    $('reviewSummary').replaceChildren(); $('mistakes').replaceChildren();
+    $('gameMessage').textContent='Game deleted from local storage.';
+    await loadGames(); await loadPuzzles(); await loadOpeningStats();
+  }catch(e){$('gameMessage').textContent=e.message||'Could not delete the game.';}
+}
+async function exportAnnotatedPgn(){
+  const id=$('gameSelect').value;
+  if(!id)return;
+  try{
+    const response=await fetch(`/api/games/${id}/export?annotated=1`);
+    if(!response.ok)throw new Error((await responseData(response)).error||'Could not export PGN.');
+    const url=URL.createObjectURL(await response.blob()), link=document.createElement('a');
+    link.href=url; link.download=`chessvision-${id}.pgn`; link.click(); URL.revokeObjectURL(url);
+  }catch(e){$('gameMessage').textContent=e.message||'Could not export annotated PGN.';}
+}
+async function loadOpeningStats(){
+  const data=await responseData(await fetch('/api/openings'));
+  const table=document.createElement('table');
+  data.openings.forEach(opening=>{
+    const row=document.createElement('tr');
+    [opening.line,opening.games,opening.white_wins,opening.draws,opening.black_wins].forEach(value=>{
+      const cell=document.createElement('td'); cell.textContent=String(value); cell.style.padding='4px 8px';
+      row.append(cell);
+    });
+    table.append(row);
+  });
+  if(!data.openings.length)table.textContent='Import games to see your opening lines.';
+  $('openingStats').replaceChildren(table);
+}
+let puzzles=[];
+function drawPuzzle(puzzle){
+  const board=$('puzzleBoard'); board.replaceChildren();
+  if(!puzzle)return;
+  const rows=puzzle.fen.split(' ')[0].split('/'), grid=rows.map(row=>{
+    const cells=[];
+    for(const char of row){
+      if(/\d/.test(char))for(let i=0;i<Number(char);i++)cells.push(null);
+      else cells.push(char);
+    }
+    return cells;
+  });
+  grid.forEach((row,r)=>row.forEach((piece,c)=>{
+    const square=document.createElement('div');
+    square.className='sq '+((r+c)%2===0?'l':'d');
+    if(piece){
+      const symbol=document.createElement('span');
+      symbol.className=piece===piece.toUpperCase()?'pw':'pb'; symbol.textContent=G[piece.toUpperCase()];
+      square.append(symbol);
+    }
+    board.append(square);
+  }));
+  $('puzzleMessage').textContent=
+    `${puzzle.turn} to move. Find a better move than ${puzzle.played_san}.${puzzle.solved?' Already solved.':''}`;
+}
+async function loadPuzzles(){
+  const data=await responseData(await fetch('/api/puzzles'));
+  puzzles=data.puzzles; const select=$('puzzleSelect'), previous=select.value;
+  select.replaceChildren();
+  puzzles.forEach((puzzle,index)=>{
+    const option=document.createElement('option'); option.value=puzzle.id;
+    option.textContent=`${puzzle.solved?'✓ ':'Puzzle '+(index+1)+' · '}${(puzzle.loss_cp/100).toFixed(1)} pawn loss`;
+    select.append(option);
+  });
+  if(puzzles.some(puzzle=>puzzle.id===previous))select.value=previous;
+  drawPuzzle(puzzles.find(puzzle=>puzzle.id===select.value));
+  $('submitPuzzle').disabled=!puzzles.length;
+}
+async function submitPuzzleMove(){
+  const puzzle=puzzles.find(item=>item.id===$('puzzleSelect').value);
+  if(!puzzle)return;
+  try{
+    const result=await responseData(await jsonPost(
+      `/api/puzzles/${encodeURIComponent(puzzle.id)}/attempt`,{move:$('puzzleMove').value}
+    ));
+    $('puzzleMessage').textContent=result.correct
+      ?`Correct! The best move is ${result.solution}.`
+      :result.message;
+    if(result.correct){$('puzzleMove').value='';await loadPuzzles();}
+  }catch(e){$('puzzleMessage').textContent=e.message||'Could not check this move.';}
+}
+$('importPgn').onclick=importPgn;
+$('reviewGame').onclick=reviewSelectedGame;
+$('deleteGame').onclick=deleteSelectedGame;
+$('exportPgn').onclick=exportAnnotatedPgn;
+$('gameSelect').onchange=()=>{
+  $('reviewGame').disabled=!$('gameSelect').value;
+  $('deleteGame').disabled=!$('gameSelect').value;
+  $('exportPgn').disabled=!games.some(game=>game.id===$('gameSelect').value&&game.reviewed);
+  $('reviewSummary').replaceChildren(); $('mistakes').replaceChildren();
+};
+$('puzzleSelect').onchange=()=>drawPuzzle(puzzles.find(puzzle=>puzzle.id===$('puzzleSelect').value));
+$('submitPuzzle').onclick=submitPuzzleMove;
+Promise.all([loadGames(),loadPuzzles(),loadOpeningStats()]).catch(error=>{
+  $('gameMessage').textContent=`Could not load local chess study data: ${error.message||error}`;
+});
 </script>
 </body>
 </html>

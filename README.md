@@ -24,11 +24,13 @@ then restart that app.
 ./start.sh
 ```
 
-Your browser opens **http://localhost:8000**. Click **Start sharing**, pick the browser tab
-that shows a chess board, and the page reads the position and shows the best move. The optional
-extension can draw the suggestion over that shared tab; it does not support window or screen shares.
+Your browser opens **http://localhost:8000**. Click **Share screen** and choose the tab with a chess
+board, or choose a screenshot/photo. The page shows the board and, when Stockfish is installed, a
+green arrow for the suggested move. Use **Show suggested move** to turn the arrow on or off. On a
+phone connected using LAN mode, choose a photo of a real board. The optional extension draws the
+suggestion over the shared browser tab; it does not support window or screen shares.
 
-To see move suggestions **directly over the on-screen board** on macOS, run this instead:
+To see move suggestions **over the actual on-screen chessboard** on macOS, run this instead:
 
 ```bash
 ./start.sh overlay --side bottom --panel
@@ -75,8 +77,8 @@ over your local Wi-Fi. Images are not sent to a cloud service.
 
 3. The terminal prints a **Phone access URL**. Opening it exchanges its run-scoped token for a
    browser cookie; keep the URL private.
-4. On the phone page, tap **Choose screenshot or photo**, select a board image,
-   and wait for the position and suggestion. If turn history is unknown, the app
+4. On the phone page, tap **Choose screenshot** or **Take board photo**, and wait for the
+   position and suggestion. If turn history is unknown, the app
    waits for a verified move instead of assuming whose turn it is.
 
 Choose the original board screenshot/photo, not a screenshot of this app's
@@ -221,8 +223,27 @@ provide its executable path with `--stockfish PATH` or the `STOCKFISH` environme
 The app validates that the selected path is an executable file. Engine hints are disabled when no
 engine is found.
 
+## Game study
+
+Open the web app and use **Game library and review** to import one PGN game at a time (maximum 2 MB).
+Install Stockfish to review a game: ChessVision annotates moves with engine suggestions, exports an
+annotated PGN, and creates practice puzzles from moves that lose at least 1.5 pawns. **Opening lines**
+summarizes the first eight half-moves and results in your saved games; it does not assign ECO names.
+
+Games, reviews, and puzzle progress stay on this computer in the operating system's ChessVision
+application-data folder. To choose another local folder, set `CHESSVISION_DATA_DIR` before starting
+the app. PGN files and board photos are not sent to a cloud service.
+
+## Physical board photos
+
+Choose **Physical board photo** and take or select a clear photo. Tap the four board corners clockwise
+in the preview, then choose **Rectify and analyze**. The app corrects perspective and runs the normal
+board reader; corners need to be visible and in order. The original photo is processed locally and
+is not saved. This is still-image support, not live camera tracking.
+
 ## Limits
 
-- 2D on-screen boards (not angled camera photos of a real board).
+- Screen boards are axis-aligned. Physical-board photos need the four corners selected manually;
+  heavy glare, occluded corners, and unfamiliar piece styles can still cause recognition errors.
 - Side to move, castling and en passant can't be seen in a static image, so FEN uses `w - - 0 1`.
 - Arrows/circles drawn on the board can confuse piece detection.

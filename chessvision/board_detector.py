@@ -296,3 +296,28 @@ def refine_locked_board(img_bgr: np.ndarray, board: Board) -> Board | None:
     if score < ACCEPT_SCORE * 0.9:
         return None
     return Board(*rect, score, light, dark)
+
+
+def rectify_board_photo(img_bgr: np.ndarray, corners, size: int = 1024) -> np.ndarray:
+    """Perspective-correct a photo using four user-selected board corners."""
+    height, width = img_bgr.shape[:2]
+    points = np.asarray(corners, dtype=np.float32)
+    if points.shape != (4, 2) or not np.isfinite(points).all():
+        raise ValueError("Select exactly four board corners.")
+    if ((points[:, 0] < 0).any() or (points[:, 0] >= width).any()
+            or (points[:, 1] < 0).any() or (points[:, 1] >= height).any()):
+        raise ValueError("Board corners must be inside the photo.")
+    contour = np.round(points).astype(np.int32).reshape(-1, 1, 2)
+    if not cv2.isContourConvex(contour) or cv2.contourArea(contour) < 4000:
+        raise ValueError("The four board corners must enclose a clear board area.")
+    if not 256 <= size <= 2048:
+        raise ValueError("Rectified board size must be between 256 and 2048 pixels.")
+    destination = np.asarray(
+        [[0, 0], [size - 1, 0], [size - 1, size - 1], [0, size - 1]],
+        dtype=np.float32,
+    )
+    transform = cv2.getPerspectiveTransform(points, destination)
+    return cv2.warpPerspective(
+        img_bgr, transform, (size, size), flags=cv2.INTER_CUBIC,
+        borderMode=cv2.BORDER_REPLICATE,
+    )

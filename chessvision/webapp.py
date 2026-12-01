@@ -6,6 +6,7 @@ which runs the same detector as the CLI. Only the Python standard library is use
 """
 from __future__ import annotations
 
+import base64
 import io
 import ipaddress
 import json
@@ -17,7 +18,7 @@ import time
 import webbrowser
 from http.cookies import CookieError, SimpleCookie
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-from urllib.parse import parse_qs, urlparse
+from urllib.parse import parse_qs, unquote, urlparse
 
 import cv2
 import chess
@@ -25,6 +26,8 @@ import hashlib
 import numpy as np
 from PIL import Image, UnidentifiedImageError
 
+from .board_detector import rectify_board_photo
+from .game_library import GameLibrary, analyze_game
 from .overlay_state import OverlayPosition, describe_invalid_position
 from .pieces import (CUSTOM_TEMPLATES, GENERIC_TEMPLATES, TEMPLATE_DIR, Templates, calibrate,
                      learn_from_fen, looks_like_start)
@@ -67,6 +70,8 @@ class App:
                         os.path.join(style_dir, name)).data
         self._rebuild(self.active_style)
         self.engine, self.engine_msg = None, ""
+        self.stockfish_path = None
+        self.games = GameLibrary()
         self._start_engine(stockfish, think, threads)
 
     # ---------------- setup ----------------
@@ -128,6 +133,7 @@ class App:
             self.engine_msg = "Move hints need the 'chess' package: pip install chess"
             return
         path = find_stockfish(stockfish)
+        self.stockfish_path = path
         if not path:
             requested = stockfish or os.environ.get("STOCKFISH")
             if requested:
@@ -141,6 +147,17 @@ class App:
             self.engine_msg = f"Stockfish: {os.path.basename(path)}"
         except Exception as e:
             self.engine_msg = f"Stockfish failed to start: {e}"
+
+    def review_game(self, game_id):
+        cached = self.games.get_review(game_id)
+        if cached is not None:
+            return cached
+        if self.stockfish_path is None:
+            raise RuntimeError("Install Stockfish to review games and create puzzles.")
+        game = self.games.get_game(game_id)
+        review = analyze_game(game_id, game, self.stockfish_path)
+        self.games.save_review(game_id, review)
+        return review
 
     def close(self):
         if self.engine:
@@ -475,6 +492,8 @@ class Handler(BaseHTTPRequestHandler):
             return
         parsed = urlparse(self.path)
         path = parsed.path
+        parts = path.strip("/").split("/")
+        q = parse_qs(parsed.query, keep_blank_values=True)
         if path in ("/", "/index.html"):
             if self.access_token is not None and not self._authorized():
                 query = parse_qs(parsed.query)
@@ -496,6 +515,29 @@ class Handler(BaseHTTPRequestHandler):
             if not self._authorized():
                 return self._json({"error": "LAN access token required"}, 403)
             self._json({"engine": self.app.engine_msg, "pieces": self.app.templates.source})
+        elif path == "/api/games":
+            if not self._authorized():
+                return self._json({"error": "LAN access token required"}, 403)
+            self._json({"games": self.app.games.list_games()})
+        elif path == "/api/openings":
+            if not self._authorized():
+                return self._json({"error": "LAN access token required"}, 403)
+            self._json({"openings": self.app.games.opening_stats()})
+        elif path == "/api/puzzles":
+            if not self._authorized():
+                return self._json({"error": "LAN access token required"}, 403)
+            self._json({"puzzles": self.app.games.list_puzzles()})
+        elif len(parts) == 4 and parts[:2] == ["api", "games"] and parts[3] == "export":
+            if not self._authorized():
+                return self._json({"error": "LAN access token required"}, 403)
+            game_id = parts[2]
+            try:
+                pgn = self.app.games.get_pgn(game_id, q.get("annotated", ["0"])[0] == "1")
+            except KeyError as error:
+                return self._json({"error": str(error)}, 404)
+            except ValueError as error:
+                return self._json({"error": str(error)}, 400)
+            self._send(200, pgn.encode("utf-8"), "application/x-chess-pgn; charset=utf-8")
         else:
             self._send(404, b"not found", "text/plain")
 
@@ -518,6 +560,47 @@ class Handler(BaseHTTPRequestHandler):
         if len(body) != n:
             return self._json({"error": "incomplete request body"}, 400)
         try:
+            if u.path == "/api/games":
+                try:
+                    payload = json.loads(body.decode("utf-8"))
+                    if not isinstance(payload, dict) or not isinstance(payload.get("pgn"), str):
+                        raise ValueError("Send PGN text in a 'pgn' field.")
+                    return self._json(self.app.games.import_pgn(payload["pgn"]), 201)
+                except (UnicodeDecodeError, json.JSONDecodeError) as error:
+                    return self._json({"error": f"Invalid PGN request: {error}"}, 400)
+                except ValueError as error:
+                    return self._json({"error": str(error)}, 400)
+            parts = u.path.strip("/").split("/")
+            if len(parts) == 4 and parts[:2] == ["api", "games"] and parts[3] == "review":
+                try:
+                    return self._json(self.app.review_game(parts[2]))
+                except KeyError as error:
+                    return self._json({"error": str(error)}, 404)
+                except ValueError as error:
+                    return self._json({"error": str(error)}, 400)
+                except RuntimeError as error:
+                    return self._json({"error": str(error)}, 503)
+            if len(parts) == 4 and parts[:2] == ["api", "games"] and parts[3] == "delete":
+                try:
+                    self.app.games.delete_game(parts[2])
+                    return self._json({"ok": True})
+                except KeyError as error:
+                    return self._json({"error": str(error)}, 404)
+                except ValueError as error:
+                    return self._json({"error": str(error)}, 400)
+            if len(parts) == 4 and parts[:2] == ["api", "puzzles"] and parts[3] == "attempt":
+                try:
+                    payload = json.loads(body.decode("utf-8"))
+                    if not isinstance(payload, dict) or not isinstance(payload.get("move"), str):
+                        raise ValueError("Send a move in UCI or SAN notation.")
+                    return self._json(self.app.games.check_puzzle(
+                        unquote(parts[2]), payload["move"]))
+                except (UnicodeDecodeError, json.JSONDecodeError) as error:
+                    return self._json({"error": f"Invalid puzzle answer: {error}"}, 400)
+                except KeyError as error:
+                    return self._json({"error": str(error)}, 404)
+                except ValueError as error:
+                    return self._json({"error": str(error)}, 400)
             if u.path == "/api/reset":
                 return self._json(self.app.forget(q.get("which", "learned")))
             if u.path == "/api/correct":
@@ -535,6 +618,20 @@ class Handler(BaseHTTPRequestHandler):
             img = cv2.imdecode(np.frombuffer(body, np.uint8), cv2.IMREAD_COLOR)
             if img is None:
                 return self._json({"error": "bad image"}, 400)
+            if u.path == "/api/physical/analyze":
+                try:
+                    corners = json.loads(q.get("corners", ""))
+                    rectified = rectify_board_photo(img, corners)
+                except (json.JSONDecodeError, ValueError) as error:
+                    return self._json({"error": str(error) or "Invalid board corners."}, 400)
+                ok, preview = cv2.imencode(".jpg", rectified, [cv2.IMWRITE_JPEG_QUALITY, 88])
+                if not ok:
+                    return self._json({"error": "Could not encode the rectified board."}, 500)
+                result = self.app.analyze(
+                    rectified, q.get("side", "bottom"), q.get("orient", "auto"),
+                    snapshot=True, assume_castling=q.get("castling", "1") != "0")
+                result["rectified"] = base64.b64encode(preview).decode("ascii")
+                return self._json(result)
             if u.path == "/api/analyze":
                 return self._json(self.app.analyze(
                     img, q.get("side", "bottom"), q.get("orient", "auto"),

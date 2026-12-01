@@ -146,7 +146,7 @@ def test_http_smoke():
             d = json.loads(response.read())
         with urllib.request.urlopen(f"http://127.0.0.1:{port}/") as response:
             page = response.read()
-        assert d["found"] and d["fen"].split()[0] == START and b"Start sharing" in page
+        assert d["found"] and d["fen"].split()[0] == START and b"Share screen" in page
     finally:
         srv.shutdown()
         thread.join(timeout=2)
@@ -177,7 +177,7 @@ def test_lan_access_requires_token_and_accepts_phone_upload():
         opener = urllib.request.build_opener(
             urllib.request.HTTPCookieProcessor(http.cookiejar.CookieJar()))
         page = opener.open(base + "/?token=test-phone-token").read()
-        assert b"Choose screenshot or photo" in page
+        assert b"Choose screenshot" in page
         ok, buf = cv2.imencode(".jpg", img)
         assert ok
         req = urllib.request.Request(base + "/api/analyze?side=off", buf.tobytes(),
