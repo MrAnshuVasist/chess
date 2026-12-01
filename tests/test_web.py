@@ -146,7 +146,7 @@ def test_http_smoke():
             d = json.loads(response.read())
         with urllib.request.urlopen(f"http://127.0.0.1:{port}/") as response:
             page = response.read()
-        assert d["found"] and d["fen"].split()[0] == START and b"Start sharing" in page
+        assert d["found"] and d["fen"].split()[0] == START and b"Share screen" in page
     finally:
         srv.shutdown()
         thread.join(timeout=2)
@@ -177,7 +177,7 @@ def test_lan_access_requires_token_and_accepts_phone_upload():
         opener = urllib.request.build_opener(
             urllib.request.HTTPCookieProcessor(http.cookiejar.CookieJar()))
         page = opener.open(base + "/?token=test-phone-token").read()
-        assert b"Choose screenshot or photo" in page
+        assert b"Choose screenshot" in page
         ok, buf = cv2.imencode(".jpg", img)
         assert ok
         req = urllib.request.Request(base + "/api/analyze?side=off", buf.tobytes(),
@@ -436,6 +436,24 @@ def test_explicit_colour_waits_for_unknown_turn_instead_of_assuming_it():
     best, fen, status = app._suggest(starting_map(), True, "white")
     assert best is None and fen is None
     assert status == "Turn unknown - waiting for the next move."
+    app.close()
+
+
+def test_selected_colour_is_assumed_when_joining_midgame():
+    app = app_without_engine()
+    game = chess.Board()
+    for move in ("e2e4", "e7e5", "g1f3"):
+        game.push_uci(move)
+    board_map = _board_map(game)
+    app.position.update(board_map, game.board_fen())
+    app._last_grid = []
+
+    best, fen, status = app._suggest(board_map, True, "black")
+    assert best is None and fen and fen.split()[1] == "b"
+    assert app.position.stm == "b"
+    assert app.position.turn_assumed
+    assert "Assuming Black to move" in status
+    assert "Turn unknown" not in status
     app.close()
 
 

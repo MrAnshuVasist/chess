@@ -586,11 +586,20 @@ class OverlayController(NSObject):
         """Engine result for the selected side, or None. Updates the panel status."""
         if not self.side:
             return None
+        chosen = ("w" if res["white_bottom"] else "b") if self.side == "bottom" else self.side
+        name = "White" if chosen == "w" else "Black"
+        if self.position.stm is None or self.position.turn_assumed:
+            self.position.assume_turn(chosen)
+        history_note = " (castling rights assumed)" if self.position.castling_assumed else ""
+        if self.position.turn_assumed:
+            history_note += f" (assuming {name} to move)"
+        if not self.position.history_known:
+            history_note += " (history unknown; en passant unavailable)"
         if self.engine_error:
-            self._set_status(self.engine_error)
+            self._set_status(f"{self.engine_error}{history_note}")
             return None
         if not self.engine:
-            self._set_status("Starting engine...")
+            self._set_status(f"Starting engine...{history_note}")
             return None
         uncertain = []
         for r, row in enumerate(res["grid"]):
@@ -601,17 +610,12 @@ class OverlayController(NSObject):
                 if (getattr(info, "forced", False) or not scores or len(scores) < 2
                         or scores[0] - scores[1] < 0.12):
                     uncertain.append(square_name(r, c, res["white_bottom"]))
-        chosen = ("w" if res["white_bottom"] else "b") if self.side == "bottom" else self.side
-        name = "White" if chosen == "w" else "Black"
         if self.position.stm is None:
             self._set_status("Turn unknown - waiting for the next move.")
             return None
         if self.position.stm != chosen:
             self._set_status(f"Waiting for {name}'s turn...")
             return None
-        history_note = " (castling rights assumed)" if self.position.castling_assumed else ""
-        if not self.position.history_known:
-            history_note += " (history unknown; en passant unavailable)"
         fen = self.position.fen(
             res["map"], chosen,
             assume_castling=not getattr(self.args, "no_assumed_castling", False))

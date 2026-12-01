@@ -107,6 +107,48 @@ def test_midgame_join_recovers_turn_after_one_unique_legal_move():
     assert position.stm == "w"
 
 
+def test_assumed_turn_tracks_selected_side_then_observed_moves():
+    game = chess.Board()
+    for move in ("e2e4", "e7e5", "g1f3"):
+        game.push_uci(move)
+
+    position = OverlayPosition()
+    current = _board_map(game)
+    position.update(current, game.board_fen())
+    assert position.assume_turn("b")
+    assert position.stm == "b"
+    assert position.turn_assumed
+    assert not position.history_known
+    assert position.fen(current, "b").split()[1] == "b"
+    assert position.fen(current, "b").split()[3] == "-"
+
+    assert position.assume_turn("w")
+    assert position.stm == "w"
+    assert position.turn_assumed
+
+    game.push_uci("a7a6")
+    position.update(_board_map(game), game.board_fen())
+    assert position.history_known
+    assert position.stm == "w"
+    assert not position.turn_assumed
+
+
+def test_assumed_turn_resumes_tracking_when_selected_side_moves():
+    game = chess.Board()
+    for move in ("e2e4", "e7e5", "g1f3"):
+        game.push_uci(move)
+
+    position = OverlayPosition()
+    position.update(_board_map(game), game.board_fen())
+    assert position.assume_turn("b")
+
+    game.push_uci("a7a6")
+    position.update(_board_map(game), game.board_fen())
+    assert position.history_known
+    assert position.stm == "w"
+    assert not position.turn_assumed
+
+
 def test_unknown_history_assumes_home_square_castling_and_can_disable_it():
     game = chess.Board()
     game.push_uci("e2e4")

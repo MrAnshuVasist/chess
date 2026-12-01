@@ -28,6 +28,7 @@ class OverlayPosition:
         self.board: chess.Board | None = None
         self.map: dict[str, str] | None = None
         self.stm: str | None = None
+        self.turn_assumed = False
         self.changed: set[str] = set()
         self.castling_assumed = False
 
@@ -35,12 +36,22 @@ class OverlayPosition:
     def history_known(self) -> bool:
         return self.board is not None
 
+    def assume_turn(self, side: str) -> bool:
+        if side not in ("w", "b"):
+            raise ValueError(f"Invalid side to move: {side!r}")
+        if self.map is None or self.board is not None:
+            return False
+        self.stm = side
+        self.turn_assumed = True
+        return True
+
     def update(self, cur: dict[str, str], placement: str) -> bool:
         self.changed = set()
         if placement == START_PLACEMENT:
             self.board = chess.Board()
             self.map = cur.copy()
             self.stm = "w"
+            self.turn_assumed = False
             self.castling_assumed = False
             return True
 
@@ -48,6 +59,7 @@ class OverlayPosition:
             self.board = None
             self.map = cur.copy()
             self.stm = None
+            self.turn_assumed = False
             self.castling_assumed = castling_rights(cur) != "-"
             return False
 
@@ -74,11 +86,13 @@ class OverlayPosition:
         if len(matches) != 1:
             self.board = None
             self.stm = None
+            self.turn_assumed = False
             self.castling_assumed = False
             return False
 
         self.board = matches[0]
         self.stm = "w" if self.board.turn else "b"
+        self.turn_assumed = False
         self.changed = diff
         return True
 
