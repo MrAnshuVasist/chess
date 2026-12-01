@@ -225,7 +225,7 @@ engine is found.
 
 ## Game study
 
-Open the web app and use **Game library and review** to import one PGN game at a time (maximum 2 MB).
+Open the web app and expand **Study past games** to import one PGN game at a time (maximum 2 MB).
 Install Stockfish to review a game: ChessVision annotates moves with engine suggestions, exports an
 annotated PGN, and creates practice puzzles from moves that lose at least 1.5 pawns. **Opening lines**
 summarizes the first eight half-moves and results in your saved games; it does not assign ECO names.
