@@ -17,7 +17,9 @@ From the project folder, run:
 ./start.sh
 ```
 
-Your browser opens the local app at **http://localhost:8000**.
+Your browser opens the local app, normally at **http://localhost:8000**. If that port is already
+running ChessVision, the launcher reuses it. If another app has the port, ChessVision automatically
+finds a free one; it never kills unrelated processes.
 
 ### 2. Choose how to use it
 
@@ -121,7 +123,8 @@ a cloud service.
 | `./start.sh calibrate` | Learn a site's pieces from a starting position |
 | `./start.sh monitors` | List available screens |
 
-For example, use `./start.sh web --port 8080` to choose another web-app port. Add `--monitor 2` to
+For example, use `./start.sh web --port 8080` to choose another web-app port. If it is busy,
+ChessVision automatically finds a free port. Add `--monitor 2` to
 overlay/live commands to use a second screen. Run `./start.sh overlay --help` or `./start.sh web --help`
 to see more options.
 
