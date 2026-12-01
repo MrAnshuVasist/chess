@@ -633,13 +633,16 @@ class Handler(BaseHTTPRequestHandler):
                 if not secrets.compare_digest(supplied, self.access_token):
                     return self._send(403, b"Open the LAN access URL printed by the server.",
                                       "text/plain; charset=utf-8")
-                self.send_response(303)
-                self.send_header("Location", "/")
+                with open(os.path.join(WEB_DIR, "index.html"), "rb") as f:
+                    body = f.read()
+                self.send_response(200)
+                self.send_header("Content-Type", "text/html; charset=utf-8")
+                self.send_header("Content-Length", str(len(body)))
                 self.send_header("Set-Cookie",
                                  f"chess_access={self.access_token}; HttpOnly; SameSite=Strict; Path=/")
                 self.send_header("Cache-Control", "no-store")
-                self.send_header("Content-Length", "0")
                 self.end_headers()
+                self.wfile.write(body)
                 return
             with open(os.path.join(WEB_DIR, "index.html"), "rb") as f:
                 self._send(200, f.read(), "text/html; charset=utf-8")

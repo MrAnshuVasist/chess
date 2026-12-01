@@ -1,3 +1,4 @@
+import http.cookiejar
 import io
 import json
 import signal
@@ -141,6 +142,37 @@ def test_phone_access_qr_is_local_and_requires_lan_mode():
             access = json.loads(response.read())
         assert not access["available"]
         assert "0.0.0.0" in access["message"]
+    finally:
+        server.shutdown()
+        thread.join(timeout=2)
+        server.server_close()
+        app.close()
+
+
+def test_phone_access_keeps_tokenized_url_after_authentication():
+    with patch("chessvision.engine.find_stockfish", return_value=None):
+        app = webapp.App()
+    server, port = webapp.make_server(app, 0, access_token="phone-token")
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    url = f"http://127.0.0.1:{port}/?token=phone-token"
+    cookie_jar = http.cookiejar.CookieJar()
+
+    class NoRedirect(urllib.request.HTTPRedirectHandler):
+        def redirect_request(self, req, fp, code, msg, headers, newurl):
+            return None
+
+    opener = urllib.request.build_opener(
+        NoRedirect(), urllib.request.HTTPCookieProcessor(cookie_jar))
+    try:
+        with opener.open(url) as response:
+            page = response.read()
+        assert response.status == 200
+        assert response.geturl() == url
+        assert b"ChessVision" in page
+        assert any(cookie.name == "chess_access" for cookie in cookie_jar)
+        with opener.open(f"http://127.0.0.1:{port}/api/status") as response:
+            assert response.status == 200
     finally:
         server.shutdown()
         thread.join(timeout=2)
