@@ -32,8 +32,9 @@ The overlay has a small panel for choosing White, Black, or Off. Move suggestion
 ### 3. See a move
 
 Share a browser tab or choose a picture. ChessVision shows the position it read; if Stockfish is
-installed, it also shows a suggested move. Check that the pieces and side to move look right before
-using a suggestion.
+installed, it also shows a suggested move. If it joins a game with an unknown turn, it assumes the
+selected color is to move until it can track a legal move. Check the pieces and turn before using a
+suggestion; en passant is unavailable while move history is unknown.
 
 ## What you can do
 

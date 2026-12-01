@@ -297,6 +297,15 @@ class App:
         if side_opt == "off":
             return None, None, "Hints are off."
         side = {"white": "w", "black": "b"}.get(side_opt, "w" if wb else "b")
+        name = "White" if side == "w" else "Black"
+        if self.position.stm is None or self.position.turn_assumed:
+            self.position.assume_turn(side)
+        if self.position.stm is None:
+            return None, None, "Turn unknown - waiting for the next move."
+        assumption_note = (
+            f"Assuming {name} to move; verify the selected turn. "
+            if self.position.turn_assumed else ""
+        )
         uncertain = []
         for r, row in enumerate(self._last_grid):
             for c, info in enumerate(row):
@@ -306,8 +315,6 @@ class App:
                 if (getattr(info, "forced", False) or len(scores) < 2 or info.conf < 0.55
                         or scores[0] - scores[1] < 0.12):
                     uncertain.append(square_name(r, c, wb))
-        if self.position.stm is None:
-            return None, None, "Turn unknown - waiting for the next move."
         if self.position.stm != side:
             fen = self.position.fen(cur_map, self.position.stm,
                                     assume_castling=assume_castling)
@@ -316,24 +323,32 @@ class App:
         try:
             position = chess.Board(fen)
         except ValueError as exc:
-            return None, fen, f"Illegal position for {side}: {exc}"
+            return None, fen, f"{assumption_note}Illegal position for {side}: {exc}"
         if not position.is_valid():
-            return None, fen, f"Illegal position for {side}: {describe_invalid_position(position)}"
+            return None, fen, (
+                f"{assumption_note}Illegal position for {side}: "
+                f"{describe_invalid_position(position)}"
+            )
         if self.engine is None:
-            status = self.engine_msg
+            status = assumption_note + self.engine_msg
             if uncertain:
                 status += f" Warning: uncertain pieces on {', '.join(uncertain)}."
             return None, fen, status
         self.engine.submit(fen)
         r = self.engine.get(fen, timeout=wait)
         if r is None:
-            status = "Thinking..."
+            status = assumption_note + "Thinking..."
             if uncertain:
                 status += f" Warning: uncertain pieces on {', '.join(uncertain)}."
             return None, fen, status
         if "error" in r:
-            return None, fen, f"{r['error']} - the board may be misread (see 'Pieces look wrong?')"
-        status = f"Warning: uncertain pieces on {', '.join(uncertain)}." if uncertain else ""
+            return None, fen, (
+                f"{assumption_note}{r['error']} - the board may be misread "
+                "(see 'Pieces look wrong?')"
+            )
+        status = assumption_note
+        if uncertain:
+            status += f"Warning: uncertain pieces on {', '.join(uncertain)}."
         return r, fen, status
 
     def analyze(self, img, side="bottom", orient="auto", snapshot=False,
