@@ -72,7 +72,8 @@ The computer runs ChessVision; the phone sends it a screenshot or board photo.
    ./start.sh web --host 0.0.0.0
    ```
 
-3. Open the **Phone access URL** printed in the terminal. Keep this private.
+3. Scan the QR code on the computer's ChessVision page, or open the **Phone access URL** printed
+   in the terminal. Keep this private.
 4. Choose **Choose screenshot** or **Take board photo** on the phone.
 
 LAN mode is optional and uses a private access token, but the connection is not encrypted. Use a

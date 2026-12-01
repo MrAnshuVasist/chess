@@ -33,7 +33,7 @@ source .venv/bin/activate
 
 STAMP=".venv/.deps_installed"
 if [ ! -f "$STAMP" ] || [ requirements.txt -nt "$STAMP" ] ||
-   ! python -c 'import cv2, chess, mss, numpy, PIL' >/dev/null 2>&1; then
+   ! python -c 'import cv2, chess, mss, numpy, PIL, qrcode' >/dev/null 2>&1; then
   echo "Installing dependencies..."
   python -m pip install -q --upgrade pip
   python -m pip install -q -r requirements.txt

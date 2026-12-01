@@ -593,6 +593,21 @@ class Handler(BaseHTTPRequestHandler):
         except (TypeError, ValueError):
             return False
 
+    def _phone_access_url(self) -> str | None:
+        if not self.access_token:
+            return None
+        host = self.server.server_address[0]
+        if host == "0.0.0.0":
+            host = _lan_ipv4()
+        if not host:
+            return None
+        try:
+            if ipaddress.ip_address(host).is_loopback:
+                return None
+        except ValueError:
+            pass
+        return f"http://{host}:{self.server.server_port}/?token={self.access_token}"
+
     def _send(self, code, body: bytes, ctype="application/json"):
         self.send_response(code)
         self.send_header("Content-Type", ctype)
@@ -639,6 +654,30 @@ class Handler(BaseHTTPRequestHandler):
             status["local_control"] = self._local_overlay_request()
             status["engine_available"] = self.app.engine is not None
             self._json(status)
+        elif path in ("/api/phone-access", "/api/phone-access/qr.png"):
+            if not self._local_overlay_request():
+                return self._json(
+                    {"error": "Phone access details are only available on this computer."}, 403)
+            phone_url = self._phone_access_url()
+            if path == "/api/phone-access":
+                if phone_url:
+                    return self._json({"available": True, "url": phone_url})
+                message = (
+                    "Phone access is off. Start with ./start.sh web --host 0.0.0.0."
+                    if not self.access_token
+                    else "Could not find a network address. Connect this computer to Wi-Fi and reload."
+                )
+                return self._json({
+                    "available": False,
+                    "message": message,
+                })
+            if not phone_url:
+                return self._json({"error": "Phone access is not enabled."}, 409)
+            import qrcode
+            image = qrcode.make(phone_url)
+            output = io.BytesIO()
+            image.save(output, format="PNG")
+            self._send(200, output.getvalue(), "image/png")
         elif path == "/api/games":
             if not self._authorized():
                 return self._json({"error": "LAN access token required"}, 403)

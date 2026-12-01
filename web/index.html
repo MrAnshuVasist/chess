@@ -91,6 +91,11 @@ main {
 .card h2 { margin: 0 0 8px; font-size: 18px; }
 .mode-card { margin-bottom: 16px; border-top: 4px solid var(--acc); }
 .mode-card.overlay-choice { border-top-color: var(--ok); }
+.phone-card { margin-bottom: 16px; border-top: 4px solid var(--acc); }
+.phone-access { display: flex; align-items: center; gap: 16px; margin-top: 12px; }
+.phone-details { min-width: 0; }
+#phoneQr { width: 180px; height: 180px; padding: 8px; border-radius: 8px; background: #fff; }
+#phoneLink { display: block; margin: 8px 0; overflow-wrap: anywhere; }
 .mode-head { display: flex; align-items: flex-start; gap: 12px; }
 .mode-number {
   width: 34px;
@@ -186,6 +191,7 @@ code { word-break: break-all; font-size: 13px; }
   .local-badge { font-size: 10px; }
   .row button { width: 100%; }
   .board-heading { flex-direction: column; align-items: flex-start; }
+  .phone-access { align-items: flex-start; flex-direction: column; }
 }
 </style>
 </head>
@@ -203,6 +209,24 @@ code { word-break: break-all; font-size: 13px; }
       <div class="eyebrow">Choose how to use ChessVision</div>
       <h2>See your next chess move</h2>
       <p>Pick one option. Your pictures and saved games stay on this ChessVision computer.</p>
+    </div>
+    <div class="card phone-card" id="phoneCard">
+      <h2>Use ChessVision on your phone</h2>
+      <p class="mut" id="phoneMessage">Checking phone access...</p>
+      <div id="phoneSetup" hidden>
+        <p class="mut">To enable phone access on the same Wi-Fi, start ChessVision on this computer with:</p>
+        <code>./start.sh web --host 0.0.0.0</code>
+      </div>
+      <div class="phone-access" id="phoneAccess" hidden>
+        <img id="phoneQr" alt="QR code for private ChessVision phone access">
+        <div class="phone-details">
+          <p class="mut">Connect your phone to the same Wi-Fi and scan this code.</p>
+          <a id="phoneLink" target="_blank" rel="noopener noreferrer"></a>
+          <button id="phoneCopy" class="sec" type="button">Copy phone link</button>
+          <div class="mut" id="phoneCopyMessage" role="status"></div>
+        </div>
+      </div>
+      <p class="mut" id="phoneSafety" hidden>Keep this link private. Use it only on trusted Wi-Fi; the connection is not encrypted.</p>
     </div>
     <div class="card mode-card overlay-choice" id="overlayCard" hidden>
       <div class="mode-head">
@@ -618,6 +642,38 @@ $('go').onclick = start; $('stop').onclick = stop;
 $('overlayStart').onclick=()=>controlOverlay('start');
 $('overlayStop').onclick=()=>controlOverlay('stop');
 refreshOverlayStatus();
+async function refreshPhoneAccess(){
+  try{
+    const data=await responseData(await fetch('/api/phone-access'));
+    $('phoneCard').hidden=false;
+    $('phoneAccess').hidden=!data.available;
+    $('phoneSetup').hidden=data.available;
+    $('phoneSafety').hidden=!data.available;
+    $('phoneMessage').textContent=data.available
+      ?'Phone access is ready on this Wi-Fi.'
+      :data.message;
+    if(data.available){
+      $('phoneLink').href=data.url;
+      $('phoneLink').textContent=data.url;
+      $('phoneQr').src='/api/phone-access/qr.png';
+    }
+  }catch(error){
+    $('phoneCard').hidden=false;
+    $('phoneAccess').hidden=true;
+    $('phoneSetup').hidden=true;
+    $('phoneSafety').hidden=true;
+    $('phoneMessage').textContent=error.message||'Could not load phone access details.';
+  }
+}
+refreshPhoneAccess();
+$('phoneCopy').onclick=async()=>{
+  try{
+    await navigator.clipboard.writeText($('phoneLink').href);
+    $('phoneCopyMessage').textContent='Phone link copied.';
+  }catch(error){
+    $('phoneCopyMessage').textContent=error.message||'Could not copy the phone link.';
+  }
+};
 $('upload').onclick = () => $('imageFile').click();
 $('imageFile').onchange = chooseImage;
 $('side').onchange = reanalyzeSnapshot;

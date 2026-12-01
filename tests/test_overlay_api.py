@@ -104,3 +104,45 @@ def test_overlay_api_explains_mac_limit_and_rejects_bad_side():
             thread.join(timeout=2)
             server.server_close()
             app.close()
+
+
+def test_phone_access_qr_is_local_and_requires_lan_mode():
+    with patch("chessvision.engine.find_stockfish", return_value=None):
+        app = webapp.App()
+    server, port = webapp.make_server(app, 0, host="0.0.0.0", access_token="phone-token")
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    base = f"http://127.0.0.1:{port}"
+    try:
+        with patch("chessvision.webapp._lan_ipv4", return_value="192.168.1.25"):
+            with urllib.request.urlopen(base + "/api/phone-access") as response:
+                access = json.loads(response.read())
+            assert access == {
+                "available": True,
+                "url": f"http://192.168.1.25:{port}/?token=phone-token",
+            }
+
+            with urllib.request.urlopen(base + "/api/phone-access/qr.png") as response:
+                assert response.headers["Content-Type"] == "image/png"
+                assert response.read().startswith(b"\x89PNG\r\n\x1a\n")
+    finally:
+        server.shutdown()
+        thread.join(timeout=2)
+        server.server_close()
+        app.close()
+
+    with patch("chessvision.engine.find_stockfish", return_value=None):
+        app = webapp.App()
+    server, port = webapp.make_server(app, 0)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        with urllib.request.urlopen(f"http://127.0.0.1:{port}/api/phone-access") as response:
+            access = json.loads(response.read())
+        assert not access["available"]
+        assert "0.0.0.0" in access["message"]
+    finally:
+        server.shutdown()
+        thread.join(timeout=2)
+        server.server_close()
+        app.close()
