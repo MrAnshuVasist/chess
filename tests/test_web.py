@@ -56,6 +56,9 @@ def test_repair_one_king_each():
 def test_autocalibrate_start():
     img = board_img(START)
     app = app_without_engine()
+    initial = process(img, app.templates, "auto")
+    assert initial
+    app._activate_style(app._style_id(initial["board"]))
     for k in ("N", "B", "Q"):
         for c in "wb":
             app.templates.data[c + k] = app.templates.data[c + "R"]
