@@ -882,7 +882,7 @@ async function exportAnnotatedPgn(){
     const response=await fetch(`/api/games/${id}/export?annotated=1`);
     if(!response.ok)throw new Error((await responseData(response)).error||'Could not export PGN.');
     const url=URL.createObjectURL(await response.blob()), link=document.createElement('a');
-    link.href=url; link.download=`chessvision-${id}.pgn`; link.click(); URL.revokeObjectURL(url);
+    link.href=url; link.download=`chessvision-${id}.pgn`; link.click(); setTimeout(()=>URL.revokeObjectURL(url),1000);
   }catch(e){$('gameMessage').textContent=e.message||'Could not export annotated PGN.';}
 }
 async function loadOpeningStats(){

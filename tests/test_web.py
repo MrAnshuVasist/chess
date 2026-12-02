@@ -16,7 +16,7 @@ sys.path.insert(0, ROOT); sys.path.insert(0, os.path.join(ROOT, "tools"))
 from chessvision import webapp  # noqa: E402
 from chessvision.board_detector import Board  # noqa: E402
 from chessvision.pieces import CellInfo, Templates  # noqa: E402
-from chessvision.pipeline import process  # noqa: E402
+from chessvision.pipeline import calibrate_starting_style, process  # noqa: E402
 from chessvision.overlay_state import _board_map
 from make_test_board import FONT, render  # noqa: E402
 
@@ -67,6 +67,23 @@ def test_autocalibrate_start():
     assert out["fen"].split()[0] == START, out["fen"]
     assert any("Learned" in n for n in out["notes"]), out["notes"]
     assert os.path.exists(webapp.LEARNED)
+
+
+def test_overlay_start_calibration_recovers_misread_piece_style():
+    img = board_img(START)
+    blank = np.zeros((32, 32), np.float32)
+    templates = Templates(
+        {color + piece: [(blank, blank)]
+         for color in "wb" for piece in "PNBRQK"},
+        "test",
+    )
+    initial = process(img, templates, "auto")
+    assert initial["fen"].split()[0] != START
+
+    learned = calibrate_starting_style(img, initial, templates)
+    assert learned is not None
+    corrected = process(img, learned, "auto", initial["board"])
+    assert corrected["fen"].split()[0] == START
 
 
 def test_fen_teaching_preview_rejects_bad_colour_without_saving():
@@ -331,7 +348,8 @@ def test_web_app_recovers_midgame_turn_after_one_legal_move():
     app = app_without_engine()
     app.tracker.stable = 1
     image = np.zeros((512, 512, 3), np.uint8)
-    with patch("chessvision.webapp.process", side_effect=[first, first, second]):
+    # no learned styles: switching style id must not re-read the same frame
+    with patch("chessvision.webapp.process", side_effect=[first, second]):
         initial = app.analyze(image, side="off", snapshot=True)
         after = app.analyze(image, side="off", snapshot=True)
     assert initial["stm"] is None

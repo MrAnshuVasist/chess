@@ -47,6 +47,24 @@ MAX_IMAGE_PIXELS = 40_000_000
 POST_HEADER = "X-Requested-With"
 POST_HEADER_VALUE = "ChessBoardReader"
 SOCKET_TIMEOUT = 10
+LOOPBACK_HOSTS = frozenset({"localhost", "127.0.0.1"})
+
+_TEMPLATE_FILES: dict[str, tuple[int, Templates | None]] = {}
+
+
+def _load_templates_cached(path: str) -> Templates | None:
+    """Load a template file once and reuse it until the file changes on disk."""
+    try:
+        mtime = os.stat(path).st_mtime_ns
+    except OSError:
+        _TEMPLATE_FILES.pop(path, None)
+        return None
+    cached = _TEMPLATE_FILES.get(path)
+    if cached and cached[0] == mtime:
+        return cached[1]
+    templates = Templates.load(path)
+    _TEMPLATE_FILES[path] = (mtime, templates)
+    return templates
 
 
 class App:
@@ -64,6 +82,8 @@ class App:
         self.learned_styles: dict[str, dict] = {}
         self.active_style = None
         self.learned: dict = {}
+        self._built = None            # (generic, custom, learned) objects the templates came from
+        self._last_grid = []
         if os.path.exists(LEARNED):
             self.learned_styles["legacy"] = Templates.load(LEARNED).data
         style_dir = self._style_dir()
@@ -92,20 +112,26 @@ class App:
                         for color in (board.light, board.dark) for v in color)
         return hashlib.sha256(palette).hexdigest()[:16]
 
-    def _rebuild(self, style=None):
-        base = Templates.load(GENERIC_TEMPLATES)
-        custom = Templates.load(CUSTOM_TEMPLATES)
+    def _rebuild(self, style=None) -> bool:
+        """Rebuild the active templates; returns False when nothing they depend on changed."""
+        base = _load_templates_cached(GENERIC_TEMPLATES)
+        custom = _load_templates_cached(CUSTOM_TEMPLATES)
         data = self.learned_styles.get(style)
         if data is None and set(self.learned_styles) <= {"legacy"}:
             data = self.learned_styles.get("legacy")
         data = data or {}
         self.learned = data
+        key = (base, custom, data or None)
+        if self._built is not None and all(a is b for a, b in zip(self._built, key)):
+            return False
+        self._built = key
         learned = Templates(data, "learned") if data else None
         source = "learned" if learned else "custom" if custom else "generic"
         self.templates = Templates.merge(
             [template for template in (base, custom, learned) if template is not None],
             source,
         )
+        return True
 
     def _save_learned(self):
         if self.learned:
@@ -116,10 +142,12 @@ class App:
             # Keep the legacy location populated for existing installs and integrations.
             Templates(self.learned, LEARNED).save(LEARNED)
 
-    def _activate_style(self, style):
-        if self.active_style != style:
-            self.active_style = style
-            self._rebuild(style)
+    def _activate_style(self, style) -> bool:
+        """Switch piece style; True when the active templates actually changed."""
+        if self.active_style == style:
+            return False
+        self.active_style = style
+        return self._rebuild(style)
 
     @staticmethod
     def _merge_samples(current, additions, cap=30):
@@ -359,8 +387,7 @@ class App:
                 self.board, self.wb = None, None
                 return {"found": False, "status": "I cannot see a chess board on the shared screen."}
             style = self._style_id(res["board"])
-            if style != self.active_style:
-                self._activate_style(style)
+            if self._activate_style(style):
                 res = process(img, self.templates, "auto", res["board"])
                 if res is None:
                     return {"found": False, "status": "Board lost while selecting piece style."}
@@ -559,11 +586,10 @@ class Handler(BaseHTTPRequestHandler):
             host_name, host_port = host_url.hostname, host_url.port
         except ValueError:
             return False
-        allowed = {"localhost", "127.0.0.1"}
-        lan = _lan_ipv4()
-        if lan:
-            allowed.add(lan)
-        if host_name not in allowed or host_port != self.server.server_port:
+        if host_port != self.server.server_port:
+            return False
+        # Only probe the network address when the request is not for a loopback name.
+        if host_name not in LOOPBACK_HOSTS and (not host_name or host_name != _lan_ipv4()):
             return False
         origin = self.headers.get("Origin")
         if not origin:
@@ -588,7 +614,7 @@ class Handler(BaseHTTPRequestHandler):
         try:
             client_ip = ipaddress.ip_address(self.client_address[0])
             host = urlparse("//" + self.headers.get("Host", ""))
-            return (client_ip.is_loopback and host.hostname in ("localhost", "127.0.0.1")
+            return (client_ip.is_loopback and host.hostname in LOOPBACK_HOSTS
                     and host.port == self.server.server_port)
         except (TypeError, ValueError):
             return False

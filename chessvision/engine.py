@@ -64,6 +64,8 @@ class EngineAnalyzer:
             raise ValueError("Engine thinking time must be greater than zero.")
         if threads < 1:
             raise ValueError("Engine thread count must be at least one.")
+        self.path = path
+        self.threads = threads
         self.engine = chess.engine.SimpleEngine.popen_uci(path)
         try:
             self.engine.configure({"Threads": threads})
@@ -81,6 +83,7 @@ class EngineAnalyzer:
         with self._cv:
             if fen != self._wanted:
                 self._wanted = fen
+                self._result = None
                 self._cv.notify()
 
     def get(self, fen: str, timeout: float = 0):
@@ -100,6 +103,17 @@ class EngineAnalyzer:
         try:
             self.engine.quit()
         except Exception:
+            pass
+
+    def _restart_engine(self):
+        try:
+            self.engine.quit()
+        except Exception:
+            pass
+        self.engine = chess.engine.SimpleEngine.popen_uci(self.path)
+        try:
+            self.engine.configure({"Threads": self.threads})
+        except chess.engine.EngineError:
             pass
 
     # ------------------------------------------------------------------
@@ -129,8 +143,12 @@ class EngineAnalyzer:
             return {"fen": fen, "error": "game over"}
         try:
             info = self.engine.analyse(board, chess.engine.Limit(time=self.think))
-        except chess.engine.EngineError as e:
-            return {"fen": fen, "error": str(e)}
+        except Exception as first_error:
+            try:
+                self._restart_engine()
+                info = self.engine.analyse(board, chess.engine.Limit(time=self.think))
+            except Exception as retry_error:
+                return {"fen": fen, "error": str(retry_error or first_error)}
         pv = info.get("pv") or []
         if not pv:
             return {"fen": fen, "error": "no move"}

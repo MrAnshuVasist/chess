@@ -120,6 +120,32 @@ class Templates:
     def __init__(self, data: dict[str, list[tuple[np.ndarray, np.ndarray]]], source: str):
         self.data = data          # key 'wP' -> list of (sil, gray)
         self.source = source
+        self._stack = None        # lazily built (signature, keys, starts, matrices)
+
+    def _stacked(self):
+        """All samples stacked into arrays so one cell is scored against every template at once."""
+        signature = tuple((key, len(items), id(items)) for key, items in self.data.items())
+        if self._stack is not None and self._stack[0] == signature:
+            return self._stack
+        keys, starts, sils, grays = [], [], [], []
+        for key, items in self.data.items():
+            if not items:
+                continue
+            keys.append(key)
+            starts.append(len(sils))
+            for sil, gray in items:
+                sils.append(np.asarray(sil, np.float32).ravel())
+                grays.append(np.asarray(gray, np.float64).ravel())
+        if sils:
+            sil_arr = np.stack(sils)
+            mask = (sil_arr > 0.5).astype(np.float64)
+            mg = mask * np.stack(grays)
+            stack = {"sil": sil_arr, "sil_sum": sil_arr.sum(axis=1, dtype=np.float64),
+                     "mask": mask, "mg": mg, "mgg": mg * np.stack(grays)}
+        else:
+            stack = None
+        self._stack = (signature, keys, np.asarray(starts, np.intp), stack)
+        return self._stack
 
     @classmethod
     def load(cls, path: str | None = None) -> "Templates | None":
@@ -172,19 +198,16 @@ class Templates:
 
     def scores(self, info: CellInfo) -> dict:
         """Best similarity for every piece type of the cell's color: {'P': 0.7, 'N': 0.5, ...}."""
-        out: dict = {}
-        for key, items in self.data.items():
-            if key[0] != info.color or not items:
-                continue
-            out[key[1]] = max(_similarity(info, sil, gray) for sil, gray in items)
-        return out
+        return {key[1]: score for key, score in self.score_all(info).items()
+                if key[0] == info.color}
 
     def score_all(self, info: CellInfo) -> dict:
         """Score all templates once, avoiding duplicate work during color resolution."""
-        return {
-            key: max(_similarity(info, sil, gray) for sil, gray in items)
-            for key, items in self.data.items() if items
-        }
+        _sig, keys, starts, stack = self._stacked()
+        if not keys:
+            return {}
+        best = np.maximum.reduceat(_similarities(info, stack), starts)
+        return {key: float(score) for key, score in zip(keys, best)}
 
     def resolve_color(self, info: CellInfo, all_scores: dict | None = None) -> str:
         """Correct brightness-based color when a strong template match disagrees."""
@@ -223,6 +246,31 @@ def _similarity(info: CellInfo, sil: np.ndarray, gray: np.ndarray) -> float:
         den = np.sqrt((x * x).sum() * (y * y).sum())
         ncc = float((x * y).sum() / den) if den > 1e-6 else 0.0
     return 0.75 * iou + 0.25 * max(ncc, 0.0)
+
+
+def _similarities(info: CellInfo, stack: dict) -> np.ndarray:
+    """Vectorized `_similarity` of one cell against every stacked template -> (N,) scores.
+
+    The masked correlation is expanded into sums (n, Sx, Sy, Sxx, Syy, Sxy) that are plain
+    matrix-vector products, so no (N, FEAT, FEAT) temporaries are needed besides the IoU.
+    """
+    a = info.sil.astype(np.float32, copy=False).ravel()
+    inter = np.minimum(stack["sil"], a).sum(axis=1, dtype=np.float64)
+    union = np.maximum(stack["sil_sum"] + float(a.sum(dtype=np.float64)) - inter, 1e-6)
+    iou = inter / union
+
+    inside = (a > 0.5).astype(np.float64)
+    x = info.gray.astype(np.float64).ravel() * inside
+    mask, mg = stack["mask"], stack["mg"]
+    n = mask @ inside
+    sx, sxx = mask @ x, mask @ (x * x)
+    sy, syy, sxy = mg @ inside, stack["mgg"] @ inside, mg @ x
+    safe = np.maximum(n, 1.0)
+    num = sxy - sx * sy / safe
+    var = np.maximum(sxx - sx * sx / safe, 0.0) * np.maximum(syy - sy * sy / safe, 0.0)
+    den = np.sqrt(var)
+    ncc = np.where((n > 20) & (den > 1e-6), num / np.maximum(den, 1e-12), 0.0)
+    return 0.75 * iou + 0.25 * np.maximum(ncc, 0.0)
 
 
 # --------------------------------------------------------------------------

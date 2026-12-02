@@ -73,6 +73,7 @@ class GameLibrary:
     def __init__(self, directory: str | None = None):
         self.directory = os.path.abspath(directory or _default_data_dir())
         os.makedirs(self.directory, mode=0o700, exist_ok=True)
+        self._summaries: dict[str, tuple[int, int, dict]] = {}   # id -> (mtime_ns, size, summary)
 
     def _id(self, game_id: str) -> str:
         try:
@@ -137,15 +138,31 @@ class GameLibrary:
                     node.nags.add(chess.pgn.NAG_MISTAKE)
         return _export_game(game)
 
+    def _summary(self, game_id: str) -> dict | None:
+        """Parsed game summary, cached until the PGN file changes; None if unreadable."""
+        try:
+            stat = os.stat(self._path(game_id, ".pgn"))
+            cached = self._summaries.get(game_id)
+            if cached and cached[:2] == (stat.st_mtime_ns, stat.st_size):
+                return dict(cached[2])
+            game = self.get_game(game_id)
+        except (OSError, KeyError, ValueError):
+            self._summaries.pop(game_id, None)
+            return None
+        summary = _game_summary(game_id, game)
+        self._summaries[game_id] = (stat.st_mtime_ns, stat.st_size, summary)
+        return dict(summary)
+
     def list_games(self) -> list[dict]:
         games = []
         for name in os.listdir(self.directory):
             if not name.endswith(".pgn"):
                 continue
             game_id = name[:-4]
-            game = self.get_game(game_id)
-            summary = _game_summary(game_id, game)
-            summary["reviewed"] = self.get_review(game_id) is not None
+            summary = self._summary(game_id)
+            if summary is None:          # skip a corrupt or foreign file instead of failing all
+                continue
+            summary["reviewed"] = os.path.exists(self._path(game_id, ".review.json"))
             games.append(summary)
         return sorted(games, key=lambda item: (item["date"], item["id"]), reverse=True)
 
@@ -156,6 +173,7 @@ class GameLibrary:
             os.remove(path)
         except FileNotFoundError as exc:
             raise KeyError("Game not found.") from exc
+        self._summaries.pop(game_id, None)
         for suffix in (".review.json",):
             try:
                 os.remove(self._path(game_id, suffix))
@@ -175,9 +193,10 @@ class GameLibrary:
     def get_review(self, game_id: str) -> dict | None:
         try:
             with open(self._path(game_id, ".review.json"), encoding="utf-8") as source:
-                return json.load(source)
-        except FileNotFoundError:
+                review = json.load(source)
+        except (FileNotFoundError, ValueError):     # missing or corrupt: review again
             return None
+        return review if isinstance(review, dict) else None
 
     def list_puzzles(self) -> list[dict]:
         solved = self._load_solved()
@@ -205,12 +224,16 @@ class GameLibrary:
         if puzzle is None:
             raise KeyError("Puzzle not found.")
         board = chess.Board(puzzle["fen"])
+        text = move_text.strip()
         try:
-            move = chess.Move.from_uci(move_text.strip().lower())
-            if move not in board.legal_moves:
-                move = board.parse_san(move_text.strip())
-        except (ValueError, chess.InvalidMoveError, chess.IllegalMoveError, chess.AmbiguousMoveError):
-            return {"correct": False, "message": "That is not a legal move in this position."}
+            move = chess.Move.from_uci(text.lower())
+        except ValueError:
+            move = None
+        if move is None or move not in board.legal_moves:
+            try:
+                move = board.parse_san(text)
+            except ValueError:
+                return {"correct": False, "message": "That is not a legal move in this position."}
         correct = move.uci() == puzzle["best_uci"]
         if correct:
             solved = self._load_solved()
@@ -225,19 +248,11 @@ class GameLibrary:
     def opening_stats(self) -> list[dict]:
         grouped: dict[str, dict] = {}
         for game_info in self.list_games():
-            game = self.get_game(game_info["id"])
-            board = game.board()
-            moves = []
-            for node in list(game.mainline())[:8]:
-                number = board.fullmove_number
-                san = board.san(node.move)
-                moves.append(f"{number}.{san}" if board.turn else san)
-                board.push(node.move)
-            line = " ".join(moves) or "No moves"
+            line = game_info["opening"] or "No moves"
             record = grouped.setdefault(line, {"line": line, "games": 0, "white_wins": 0,
                                                 "draws": 0, "black_wins": 0})
             record["games"] += 1
-            result = game.headers.get("Result", "*")
+            result = game_info["result"]
             if result == "1-0":
                 record["white_wins"] += 1
             elif result == "0-1":

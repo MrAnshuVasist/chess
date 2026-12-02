@@ -55,8 +55,9 @@ The **Start on-screen hints** button runs the same overlay as this terminal comm
 ```
 
 The overlay draws over the real chessboard and lets mouse clicks pass through. Use its panel to
-choose **Off**, **Bottom**, **White**, or **Black**. Stop it with **Stop on-screen hints** in the web
-app, or press **Ctrl+C** if you started it from Terminal.
+choose **Off**, **Bottom**, **White**, or **Black**. When the full starting position is visible, it
+automatically learns the site's piece style. Stop it with **Stop on-screen hints** in the web app, or
+press **Ctrl+C** if you started it from Terminal.
 
 If the overlay cannot see the board, make sure Screen Recording is allowed for the app that started
 ChessVision. The overlay is available only on macOS; the browser-based reader works on other systems.

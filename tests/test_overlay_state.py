@@ -107,6 +107,22 @@ def test_midgame_join_recovers_turn_after_one_unique_legal_move():
     assert position.stm == "w"
 
 
+def test_repeated_moves_keep_track_across_many_half_moves():
+    game = chess.Board()
+    position = OverlayPosition()
+    position.update(_board_map(game), START_PLACEMENT)
+
+    moves = (
+        "e2e4", "e7e5", "g1f3", "b8c6", "f1c4", "g8f6",
+        "e1g1", "f8c5", "d2d3", "d7d6",
+    )
+    for index, uci in enumerate(moves):
+        game.push_uci(uci)
+        assert position.update(_board_map(game), game.board_fen())
+        assert position.history_known
+        assert position.stm == ("b" if index % 2 == 0 else "w")
+
+
 def test_assumed_turn_tracks_selected_side_then_observed_moves():
     game = chess.Board()
     for move in ("e2e4", "e7e5", "g1f3"):

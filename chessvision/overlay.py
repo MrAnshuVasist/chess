@@ -37,7 +37,9 @@ from Foundation import NSMakeRect, NSObject, NSString, NSTimer
 from PyObjCTools import AppHelper
 
 from .overlay_state import OverlayPosition, describe_invalid_position
+from .pipeline import calibrate_starting_style
 from .position import ascii_board, lichess_url, square_name, square_to_cell
+from .tracker import START_PLACEMENT
 
 SIDES = [None, "bottom", "w", "b"]  # panel segments: Off | Bottom | White | Black
 
@@ -245,6 +247,8 @@ class OverlayController(NSObject):
         self._frame_thread = None
         self._closing = False
         self._last_frame_error = None
+        self._auto_calibrated = False
+        self._auto_calibration_retry_at = 0.0
         self._learning = False
         self.last_img = None
         self.last_board = None
@@ -452,11 +456,17 @@ class OverlayController(NSObject):
                         engine.close()
                     else:
                         self.engine = engine
+                AppHelper.callAfter(self._engine_ready)
         finally:
             with self._state_lock:
                 self._engine_starting = False
             if self.engine_error:
                 print(self.engine_error)
+
+    @objc.python_method
+    def _engine_ready(self):
+        if not self._closing and self.side:
+            self._set_status("Engine ready. Thinking...")
 
     # ---------------- main loop ----------------
     def tick_(self, _timer):
@@ -488,6 +498,21 @@ class OverlayController(NSObject):
         try:
             img = self.capture.grab()
             res = self.process_fn(img, self.templates, self.args.orientation, board)
+            if (res is not None and not self._auto_calibrated
+                    and time.monotonic() >= self._auto_calibration_retry_at
+                    and res["fen"].split()[0] != START_PLACEMENT):
+                try:
+                    learned = calibrate_starting_style(img, res, self.templates)
+                except ValueError as calibration_error:
+                    self._auto_calibration_retry_at = time.monotonic() + 5.0
+                    print("Starting-position calibration failed:", calibration_error)
+                else:
+                    if learned is not None:
+                        self.templates = learned
+                        self._auto_calibrated = True
+                        res = self.process_fn(
+                            img, self.templates, self.args.orientation, res["board"])
+                        print("Learned piece style from the starting position.")
         except Exception as e:
             error = e
         try:
@@ -628,7 +653,7 @@ class OverlayController(NSObject):
                 f"Illegal position for {name}: {describe_invalid_position(board)}{history_note}")
             return None
         self.engine.submit(fen)
-        r = self.engine.get(fen)
+        r = self.engine.get(fen)          # non-blocking: runs on the UI thread every frame
         if r is None:
             self._set_status(f"Thinking...{history_note}")
             return None

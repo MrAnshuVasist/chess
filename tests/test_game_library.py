@@ -113,3 +113,35 @@ def test_delete_removes_game_review_and_its_puzzle_progress():
         assert library.list_games() == []
         assert library.list_puzzles() == []
         assert not os.path.exists(os.path.join(directory, f"{game['id']}.review.json"))
+
+
+def test_puzzle_accepts_san_answers():
+    with tempfile.TemporaryDirectory() as directory:
+        library = GameLibrary(directory)
+        game = library.import_pgn(PGN.replace("1. e4", "1. d4"))
+        with patch("chessvision.game_library.chess.engine.SimpleEngine.popen_uci",
+                   return_value=FakeEngine()):
+            review = analyze_game(game["id"], library.get_game(game["id"]), "/fake/stockfish")
+        library.save_review(game["id"], review)
+        puzzle_id = library.list_puzzles()[0]["id"]
+
+        assert not library.check_puzzle(puzzle_id, "e3")["correct"]
+        assert library.check_puzzle(puzzle_id, "Qxe9")["message"].startswith("That is not")
+        assert library.check_puzzle(puzzle_id, "e4")["correct"]
+
+
+def test_corrupt_files_do_not_break_listings():
+    with tempfile.TemporaryDirectory() as directory:
+        library = GameLibrary(directory)
+        game = library.import_pgn(PGN)
+        bad_id = "00000000-0000-4000-8000-000000000000"
+        with open(os.path.join(directory, f"{bad_id}.pgn"), "w", encoding="utf-8") as f:
+            f.write("not a pgn")
+        with open(os.path.join(directory, f"{bad_id}.review.json"), "w", encoding="utf-8") as f:
+            f.write("{broken")
+
+        assert [g["id"] for g in library.list_games()] == [game["id"]]
+        assert library.list_puzzles() == []
+        stats = library.opening_stats()
+        assert stats == [{"line": "1.e4 e5 2.Nf3 Nc6", "games": 1, "white_wins": 1,
+                          "draws": 0, "black_wins": 0}]

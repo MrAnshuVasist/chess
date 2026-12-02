@@ -108,3 +108,23 @@ if __name__ == "__main__":
         if name.startswith("test_"):
             fn()
             print("ok", name)
+
+
+def test_vectorized_scores_match_scalar_similarity():
+    rng = np.random.default_rng(7)
+
+    def sample():
+        sil = (rng.random((pieces.FEAT, pieces.FEAT)) > 0.4).astype(np.float32)
+        return sil, (rng.random((pieces.FEAT, pieces.FEAT)) * 255).astype(np.float32)
+
+    data = {key: [sample() for _ in range(n)] for key, n in (("wP", 3), ("bN", 1), ("wK", 5))}
+    templates = Templates(data, "test")
+    for _ in range(5):
+        sil, gray = sample()
+        info = CellInfo(True, 200.0, sil, gray, color="w")
+        expected = {key: max(pieces._similarity(info, s, g) for s, g in items)
+                    for key, items in data.items()}
+        got = templates.score_all(info)
+        assert got.keys() == expected.keys()
+        assert all(abs(got[k] - expected[k]) < 1e-5 for k in expected)
+        assert templates.scores(info).keys() == {"P", "K"}

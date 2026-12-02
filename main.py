@@ -16,11 +16,9 @@ import sys
 import time
 
 import cv2
-import numpy as np
 
-from chessvision import (Templates, analyze_board, ascii_board, calibrate, detect_board,
-                         lichess_url, square_name, to_board_map, to_fen, verify_board,
-                         white_at_bottom)
+from chessvision import (Templates, ascii_board, calibrate, detect_board, lichess_url,
+                         square_name)
 from chessvision.pieces import CUSTOM_TEMPLATES
 from chessvision.pipeline import process
 
