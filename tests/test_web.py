@@ -541,3 +541,33 @@ def test_hosted_mode_accepts_public_host_behind_https_proxy():
         srv.shutdown()
         srv.server_close()
         app.close()
+
+
+def test_token_with_plus_sign_is_accepted_and_form_is_shown():
+    import http.client
+
+    token = "abc+def/ghi=jklmnopq"
+    app = app_without_engine()
+    srv, port = webapp.make_server(app, 0, host="0.0.0.0", access_token=token,
+                                   allowed_hosts=["chess.example.com"])
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+
+    def get(path):
+        conn = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
+        try:
+            conn.request("GET", path, headers={"Host": "chess.example.com"})
+            response = conn.getresponse()
+            return response.status, response.read()
+        finally:
+            conn.close()
+
+    try:
+        status, body = get("/")
+        assert status == 403 and b'name="token"' in body
+        assert get("/?token=abc+def/ghi=jklmnopq")[0] == 200          # pasted raw
+        assert get("/?token=abc%2Bdef%2Fghi%3Djklmnopq")[0] == 200    # submitted by the form
+        assert get("/?token=abc%20def/ghi=jklmnopq")[0] == 403
+    finally:
+        srv.shutdown()
+        srv.server_close()
+        app.close()

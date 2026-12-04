@@ -668,11 +668,9 @@ class Handler(BaseHTTPRequestHandler):
         q = parse_qs(parsed.query, keep_blank_values=True)
         if path in ("/", "/index.html"):
             if self.access_token is not None and not self._authorized():
-                query = parse_qs(parsed.query)
-                supplied = query.get("token", [""])[0]
-                if not secrets.compare_digest(supplied, self.access_token):
-                    return self._send(403, b"Access token required: open the access URL (with ?token=...) printed by the server.",
-                                      "text/plain; charset=utf-8")
+                supplied = _query_token(parsed.query)
+                if not secrets.compare_digest(supplied.encode(), self.access_token.encode()):
+                    return self._send(403, TOKEN_PAGE, "text/html; charset=utf-8")
                 with open(os.path.join(WEB_DIR, "index.html"), "rb") as f:
                     body = f.read()
                 self.send_response(200)
@@ -868,6 +866,42 @@ class Handler(BaseHTTPRequestHandler):
             import traceback
             traceback.print_exc()
             self._json({"error": str(e)}, 500)
+
+
+def _query_token(query: str) -> str:
+    """The raw ?token= value. '+' stays '+' (tokens may be base64), unlike parse_qs."""
+    for part in query.split("&"):
+        name, _, value = part.partition("=")
+        if name == "token":
+            return unquote(value).strip()
+    return ""
+
+
+TOKEN_PAGE = b"""<!doctype html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ChessVision access</title>
+<style>
+body{font:16px system-ui,sans-serif;margin:0;min-height:100vh;display:grid;place-items:center;
+background:#f4f4f5;color:#18181b}
+form{background:#fff;padding:24px;border-radius:12px;box-shadow:0 1px 4px #0002;
+width:min(420px,calc(100vw - 32px));box-sizing:border-box}
+h1{font-size:20px;margin:0 0 8px}p{color:#52525b;margin:0 0 16px}
+input,button{font:inherit;width:100%;box-sizing:border-box;padding:10px;border-radius:8px}
+input{border:1px solid #d4d4d8;margin-bottom:12px}
+button{border:0;background:#16a34a;color:#fff;cursor:pointer}
+@media (prefers-color-scheme:dark){body{background:#18181b;color:#f4f4f5}
+form{background:#27272a}p{color:#a1a1aa}input{background:#18181b;color:#f4f4f5;border-color:#3f3f46}}
+</style></head><body>
+<form method="get" action="/">
+<h1>Access token required</h1>
+<p>Paste the ChessVision access token. On a hosted server it is the
+CHESSVISION_ACCESS_TOKEN setting; on your own computer it is in the URL the server printed.</p>
+<input name="token" type="password" autocomplete="current-password" required autofocus
+aria-label="Access token">
+<button type="submit">Open ChessVision</button>
+</form></body></html>
+"""
 
 
 def make_server(app: App, port=8000, tries=20, host="127.0.0.1", access_token=None,
