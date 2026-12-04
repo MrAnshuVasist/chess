@@ -1,0 +1,16 @@
+.git
+.github
+.venv
+.pytest_cache
+**/__pycache__
+**/*.pyc
+.DS_Store
+tests
+tools
+samples
+extension
+engine
+templates/custom.npz
+templates/learned.npz
+templates/learned_styles
+*_detected.png

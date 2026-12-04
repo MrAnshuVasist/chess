@@ -503,3 +503,41 @@ if __name__ == "__main__":
     for name, fn in list(globals().items()):
         if name.startswith("test_"):
             fn(); print("ok", name)
+
+
+def test_hosted_mode_accepts_public_host_behind_https_proxy():
+    import http.client
+
+    app = app_without_engine()
+    srv, port = webapp.make_server(app, 0, host="0.0.0.0", access_token="hosted-token-1234567",
+                                   allowed_hosts=["Chess.Example.com"])
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+
+    def get(path, headers):
+        conn = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
+        try:
+            conn.request("GET", path, headers=headers)
+            response = conn.getresponse()
+            return response.status, dict(response.getheaders()), response.read()
+        finally:
+            conn.close()
+
+    public = {"Host": "chess.example.com", "X-Forwarded-Proto": "https"}
+    try:
+        status, _, body = get("/healthz", {"Host": "internal-probe"})
+        assert (status, body) == (200, b"ok")
+        assert get("/", {"Host": "evil.example.com"})[0] == 403
+        assert get("/", public)[0] == 403                          # token still required
+        status, headers, page = get("/?token=hosted-token-1234567", public)
+        assert status == 200 and b"Choose screenshot" in page
+        cookie = headers["Set-Cookie"]
+        assert "HttpOnly" in cookie and "Secure" in cookie
+        authed = dict(public, Cookie=cookie.split(";")[0])
+        assert get("/api/status", authed)[0] == 200
+        assert get("/api/status", dict(authed, Origin="https://chess.example.com"))[0] == 200
+        assert get("/api/status", dict(authed, Origin="https://evil.example.com"))[0] == 403
+        assert get("/api/status", dict(authed, Host="chess.example.com:8443"))[0] == 403
+    finally:
+        srv.shutdown()
+        srv.server_close()
+        app.close()

@@ -219,6 +219,9 @@ def main(argv=None):
                     help="bind address (default: 127.0.0.1; use 0.0.0.0 for LAN access)")
     wp.add_argument("--port", type=int, default=8000)
     wp.add_argument("--no-browser", action="store_true", help="do not open the browser automatically")
+    wp.add_argument("--allowed-host", action="append", metavar="NAME",
+                    help="public host name when served behind a hosting proxy (repeatable; "
+                         "also CHESSVISION_ALLOWED_HOSTS=a.com,b.com)")
     wp.add_argument("--stockfish", help="path to the stockfish binary (auto-detected)")
     wp.add_argument("--think", type=float, default=0.4, help="engine thinking time per move, seconds")
     wp.add_argument("--threads", type=int, default=2, help="engine CPU threads")

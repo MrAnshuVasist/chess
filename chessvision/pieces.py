@@ -21,8 +21,11 @@ BACK_RANK = "RNBQKBNR"
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 TEMPLATE_DIR = os.path.join(os.path.dirname(HERE), "templates")
-LEARNED_TEMPLATES = os.path.join(TEMPLATE_DIR, "learned.npz")
-CUSTOM_TEMPLATES = os.path.join(TEMPLATE_DIR, "custom.npz")
+# Learned/custom templates may live outside the code (e.g. a hosting disk): CHESSVISION_TEMPLATE_DIR.
+USER_TEMPLATE_DIR = os.path.abspath(os.path.expanduser(
+    os.environ.get("CHESSVISION_TEMPLATE_DIR") or TEMPLATE_DIR))
+LEARNED_TEMPLATES = os.path.join(USER_TEMPLATE_DIR, "learned.npz")
+CUSTOM_TEMPLATES = os.path.join(USER_TEMPLATE_DIR, "custom.npz")
 GENERIC_TEMPLATES = os.path.join(TEMPLATE_DIR, "generic.npz")
 
 

@@ -1,0 +1,16 @@
+# Render Blueprint: New > Blueprint, then pick this repository and the pre-prod-hosting branch.
+# The free plan has no persistent disk: saved games and learned pieces are lost on restart.
+# Paid plans can add a disk mounted at /data (see README, "Host it online").
+services:
+  - type: web
+    name: chessvision
+    runtime: docker
+    plan: free
+    branch: pre-prod-hosting
+    healthCheckPath: /healthz
+    autoDeploy: true
+    envVars:
+      - key: CHESSVISION_ACCESS_TOKEN
+        generateValue: true
+      - key: CHESSVISION_THREADS
+        value: "1"

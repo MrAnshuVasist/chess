@@ -1,0 +1,7 @@
+# Dependencies for the hosted web app (Linux container). No screen capture or macOS overlay,
+# and the headless OpenCV build, which needs no desktop GUI libraries.
+opencv-python-headless>=4.8
+numpy>=1.24
+pillow>=10.0
+chess>=1.10
+qrcode>=7.4

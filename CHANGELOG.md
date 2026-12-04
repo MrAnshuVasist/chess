@@ -1,5 +1,13 @@
 # Changelog
 
+- **Online hosting:** add a `Dockerfile`, `render.yaml`, and a container entry point that
+  detects the public host on Render, Hugging Face Spaces, and Fly.io. Hosted mode accepts
+  configured host names behind an HTTPS proxy, sets a `Secure` access cookie, takes a fixed
+  token from `CHESSVISION_ACCESS_TOKEN`, stores data under `/data`, and exposes `/healthz`.
+  The token is removed from the address bar after the first visit.
+- **Speed and fixes:** template matching is vectorized (about 3x faster per frame); templates
+  are cached instead of reloaded; puzzle answers in SAN are accepted; damaged saved files no
+  longer break the game and puzzle lists; the macOS overlay no longer blocks on Stockfish.
 - **Turn tracking and hints:** recover mid-game turn only when one legal move explains
   the next observed board; block suggestions while turn is unknown or for the wrong side.
   Infer castling rights from home squares with a visible opt-out, and keep en passant

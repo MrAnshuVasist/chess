@@ -33,15 +33,16 @@ from PIL import Image, UnidentifiedImageError
 from .board_detector import rectify_board_photo
 from .game_library import GameLibrary, analyze_game
 from .overlay_state import OverlayPosition, describe_invalid_position
-from .pieces import (CUSTOM_TEMPLATES, GENERIC_TEMPLATES, TEMPLATE_DIR, Templates, calibrate,
-                     learn_from_fen, looks_like_start)
+from .pieces import (CUSTOM_TEMPLATES, GENERIC_TEMPLATES, LEARNED_TEMPLATES, Templates,
+                     calibrate, learn_from_fen, looks_like_start)
 from .pipeline import process
 from .position import lichess_url, square_name, square_to_cell, to_board_map, to_fen
 from .tracker import START_PLACEMENT, Tracker
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 WEB_DIR = os.path.join(ROOT, "web")
-LEARNED = os.path.join(TEMPLATE_DIR, "learned.npz")
+LEARNED = LEARNED_TEMPLATES
+MIN_TOKEN_LENGTH = 16
 MAX_BODY = 25 * 1024 * 1024
 MAX_IMAGE_PIXELS = 40_000_000
 POST_HEADER = "X-Requested-With"
@@ -564,6 +565,7 @@ class App:
 class Handler(BaseHTTPRequestHandler):
     app: App = None
     access_token: str | None = None
+    allowed_hosts: frozenset = frozenset()   # public host names when served behind a proxy
 
     def log_message(self, *a):
         pass
@@ -586,17 +588,23 @@ class Handler(BaseHTTPRequestHandler):
             host_name, host_port = host_url.hostname, host_url.port
         except ValueError:
             return False
-        if host_port != self.server.server_port:
+        public = bool(host_name) and host_name in self.allowed_hosts
+        if public:
+            # A hosting proxy forwards the public name, usually without a port.
+            if host_port not in (None, 80, 443, self.server.server_port):
+                return False
+        elif host_port != self.server.server_port:
             return False
         # Only probe the network address when the request is not for a loopback name.
-        if host_name not in LOOPBACK_HOSTS and (not host_name or host_name != _lan_ipv4()):
+        elif host_name not in LOOPBACK_HOSTS and (not host_name or host_name != _lan_ipv4()):
             return False
         origin = self.headers.get("Origin")
         if not origin:
             return True
         parsed = urlparse(origin)
+        schemes = ("http", "https") if public else ("http",)
         try:
-            return (parsed.scheme == "http" and parsed.hostname == host_name
+            return (parsed.scheme in schemes and parsed.hostname == host_name
                     and parsed.port == host_port and not parsed.username and not parsed.password)
         except ValueError:
             return False
@@ -619,8 +627,12 @@ class Handler(BaseHTTPRequestHandler):
         except (TypeError, ValueError):
             return False
 
+    def _behind_https(self) -> bool:
+        return (bool(self.allowed_hosts)
+                and self.headers.get("X-Forwarded-Proto", "").split(",")[0].strip() == "https")
+
     def _phone_access_url(self) -> str | None:
-        if not self.access_token:
+        if not self.access_token or self.allowed_hosts:
             return None
         host = self.server.server_address[0]
         if host == "0.0.0.0":
@@ -646,6 +658,8 @@ class Handler(BaseHTTPRequestHandler):
         self._send(code, json.dumps(obj).encode())
 
     def do_GET(self):
+        if urlparse(self.path).path == "/healthz":     # for hosting health checks: no data exposed
+            return self._send(200, b"ok", "text/plain; charset=utf-8")
         if not self._request_allowed():
             return
         parsed = urlparse(self.path)
@@ -657,15 +671,17 @@ class Handler(BaseHTTPRequestHandler):
                 query = parse_qs(parsed.query)
                 supplied = query.get("token", [""])[0]
                 if not secrets.compare_digest(supplied, self.access_token):
-                    return self._send(403, b"Open the LAN access URL printed by the server.",
+                    return self._send(403, b"Access token required: open the access URL (with ?token=...) printed by the server.",
                                       "text/plain; charset=utf-8")
                 with open(os.path.join(WEB_DIR, "index.html"), "rb") as f:
                     body = f.read()
                 self.send_response(200)
                 self.send_header("Content-Type", "text/html; charset=utf-8")
                 self.send_header("Content-Length", str(len(body)))
+                secure = "; Secure" if self._behind_https() else ""
                 self.send_header("Set-Cookie",
-                                 f"chess_access={self.access_token}; HttpOnly; SameSite=Strict; Path=/")
+                                 f"chess_access={self.access_token}; HttpOnly; SameSite=Strict; "
+                                 f"Path=/{secure}")
                 self.send_header("Cache-Control", "no-store")
                 self.end_headers()
                 self.wfile.write(body)
@@ -693,7 +709,7 @@ class Handler(BaseHTTPRequestHandler):
                     return self._json({"available": True, "url": phone_url})
                 message = (
                     "Phone access is off. Start with ./start.sh web --host 0.0.0.0."
-                    if not self.access_token
+                    if not self.access_token or self.allowed_hosts
                     else "Could not find a network address. Connect this computer to Wi-Fi and reload."
                 )
                 return self._json({
@@ -854,9 +870,11 @@ class Handler(BaseHTTPRequestHandler):
             self._json({"error": str(e)}, 500)
 
 
-def make_server(app: App, port=8000, tries=20, host="127.0.0.1", access_token=None):
+def make_server(app: App, port=8000, tries=20, host="127.0.0.1", access_token=None,
+                allowed_hosts=()):
     Handler.app = app
     Handler.access_token = access_token
+    Handler.allowed_hosts = frozenset(h.strip().lower() for h in allowed_hosts if h.strip())
 
     class TimedHTTPServer(ThreadingHTTPServer):
         daemon_threads = True
@@ -898,15 +916,31 @@ def run(args):
             is_loopback = ipaddress.ip_address(host).is_loopback
         except ValueError:
             is_loopback = host.lower() == "localhost"
-        access_token = None if is_loopback else secrets.token_urlsafe(24)
+        allowed_hosts = list(getattr(args, "allowed_host", None) or [])
+        allowed_hosts += os.environ.get("CHESSVISION_ALLOWED_HOSTS", "").split(",")
+        allowed_hosts = [h.strip().lower() for h in allowed_hosts if h.strip()]
+        fixed_token = os.environ.get("CHESSVISION_ACCESS_TOKEN", "").strip() or None
+        if fixed_token and len(fixed_token) < MIN_TOKEN_LENGTH:
+            raise SystemExit(
+                f"CHESSVISION_ACCESS_TOKEN must be at least {MIN_TOKEN_LENGTH} characters.")
+        if allowed_hosts and is_loopback:
+            raise SystemExit("--allowed-host needs a public bind address such as --host 0.0.0.0.")
+        access_token = None if is_loopback else (fixed_token or secrets.token_urlsafe(24))
         server, port = make_server(app, getattr(args, "port", 8000), host=host,
-                                   access_token=access_token)
+                                   access_token=access_token, allowed_hosts=allowed_hosts)
+        if allowed_hosts:
+            print(f"ChessVision is serving {', '.join(allowed_hosts)} on port {port}.")
+            if fixed_token:
+                print("Open https://<your-host>/?token=<CHESSVISION_ACCESS_TOKEN> once per browser.")
+            else:
+                print(f"Open https://{allowed_hosts[0]}/?token={access_token} once per browser.")
+                print("This token changes on every restart; set CHESSVISION_ACCESS_TOKEN to keep one.")
         local_host = "localhost" if host == "0.0.0.0" else host
         url = f"http://{local_host}:{port}"
-        if access_token:
+        if access_token and not fixed_token:
             url += f"/?token={access_token}"
         print(f"Chess board reader is running at {url}")
-        if access_token:
+        if access_token and not allowed_hosts and not fixed_token:
             lan_host = _lan_ipv4() if host == "0.0.0.0" else host
             if lan_host:
                 print(f"Phone access URL (same Wi-Fi): http://{lan_host}:{port}/?token={access_token}")
@@ -915,7 +949,8 @@ def run(args):
                 print(f"http://<laptop-wifi-ip>:{port}/?token={access_token}")
             print("Keep this URL private. Do not forward this port on your router.")
         print(app.engine_msg or "Hints off")
-        print("Open the local address in a desktop browser or the phone URL on the same Wi-Fi.")
+        if not allowed_hosts:
+            print("Open the local address in a desktop browser or the phone URL on the same Wi-Fi.")
         if not getattr(args, "no_browser", False):
             threading.Timer(0.8, lambda: webbrowser.open(url)).start()
         try:

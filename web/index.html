@@ -393,6 +393,8 @@ code { word-break: break-all; font-size: 13px; }
 </main>
 
 <script>
+// The access token is now in an HttpOnly cookie: keep it out of the address bar, history and bookmarks.
+if(new URLSearchParams(location.search).has('token')) history.replaceState(null,'',location.pathname);
 const $ = id => document.getElementById(id);
 const video = document.createElement('video'); video.muted = true; video.playsInline = true;
 const cap = document.createElement('canvas');

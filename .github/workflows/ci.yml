@@ -56,3 +56,30 @@ jobs:
             --target "$RELEASE_SHA" \
             --title "Production release ${RELEASE_NUMBER}" \
             --generate-notes
+
+  docker:
+    name: Docker image smoke test
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+      - name: Build image
+        run: docker build -t chessvision:ci .
+      - name: Start container and check health and access control
+        run: |
+          docker run -d --name chessvision -p 8000:8000 \
+            -e CHESSVISION_ALLOWED_HOSTS=localhost \
+            -e CHESSVISION_ACCESS_TOKEN=ci-token-0123456789abcdef \
+            chessvision:ci
+          for i in $(seq 1 30); do
+            curl -sf http://localhost:8000/healthz && break
+            sleep 1
+          done
+          curl -sf http://localhost:8000/healthz
+          test "$(curl -s -o /dev/null -w '%{http_code}' http://localhost:8000/)" = 403
+          test "$(curl -s -o /dev/null -w '%{http_code}' \
+            'http://localhost:8000/?token=ci-token-0123456789abcdef')" = 200
+          docker logs chessvision | grep -q "Stockfish"
+      - name: Show container logs
+        if: always()
+        run: docker logs chessvision || true

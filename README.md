@@ -130,6 +130,47 @@ ChessVision automatically finds a free port. Add `--monitor 2` to
 overlay/live commands to use a second screen. Run `./start.sh overlay --help` or `./start.sh web --help`
 to see more options.
 
+## Host it online (optional)
+
+ChessVision is built to run on your own computer, and that is still the best way to use it.
+If you want it on the internet, run it as a Docker container on a host that runs normal
+servers, such as Render, Hugging Face Spaces (Docker), or Fly.io. Serverless hosts such as
+Vercel do not fit: the app keeps state in memory, starts Stockfish, and saves files.
+
+**What works online:** reading screenshots and board photos, browser screen sharing, move
+hints, and the game library. **What does not:** the macOS overlay and terminal screen capture.
+
+1. Deploy the `Dockerfile` from this repository. On Render, choose **New > Blueprint** and
+   pick this repository: `render.yaml` sets everything up.
+2. Set these environment variables:
+
+   | Variable | Value |
+   |---|---|
+   | `CHESSVISION_ACCESS_TOKEN` | A long random secret (16+ characters). Render generates one. |
+   | `CHESSVISION_ALLOWED_HOSTS` | Your public host name, e.g. `chess.example.com`. Detected automatically on Render, Hugging Face Spaces, and Fly.io. |
+   | `CHESSVISION_THREADS` | Stockfish threads (default `1`). |
+
+3. Open `https://<your-host>/?token=<CHESSVISION_ACCESS_TOKEN>` once in each browser. The
+   token is then kept in a secure cookie and removed from the address bar.
+
+Keep the token private: anyone with it can use your ChessVision and see your saved games.
+The app has one shared state, so it is meant for you or a few trusted people, not the public.
+
+**Saved data:** games, reviews, and learned pieces are stored in `/data`. Free plans usually
+have no persistent disk, so this data is lost when the service restarts or redeploys. Mount a
+persistent disk or volume at `/data` to keep it. Health checks can use `/healthz`.
+
+To try the container on your computer:
+
+```bash
+docker build -t chessvision .
+docker run --rm -p 8000:8000 -v chessvision-data:/data \
+  -e CHESSVISION_ALLOWED_HOSTS=localhost -e CHESSVISION_ACCESS_TOKEN=change-me-to-a-long-secret \
+  chessvision
+```
+
+Then open `http://localhost:8000/?token=change-me-to-a-long-secret`.
+
 ## Limits and safety
 
 - A still image cannot always show whose turn it is or whether castling/en-passant is allowed.
