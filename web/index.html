@@ -641,6 +641,15 @@ async function controlOverlay(action){
   }
 }
 $('go').onclick = start; $('stop').onclick = stop;
+// Phones (iOS Safari, Android Chrome) cannot share their screen with a web page at all, even on
+// HTTPS. Hide the button that cannot work and make the screenshot route the main action.
+if(!window.isSecureContext || !navigator.mediaDevices || !navigator.mediaDevices.getDisplayMedia){
+  $('go').hidden = true; $('stop').hidden = true;
+  $('upload').classList.remove('sec');
+  $('empty').textContent = window.isSecureContext
+    ? 'This browser cannot share its screen (phone browsers never can). Take a screenshot of your chess app, then tap Choose screenshot.'
+    : 'Screen sharing needs HTTPS or localhost. Take a screenshot of your chess app, then tap Choose screenshot.';
+}
 $('overlayStart').onclick=()=>controlOverlay('start');
 $('overlayStop').onclick=()=>controlOverlay('stop');
 refreshOverlayStatus();
