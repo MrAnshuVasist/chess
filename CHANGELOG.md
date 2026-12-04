@@ -1,5 +1,10 @@
 # Changelog
 
+- **Board hints extension 2.0:** the extension now captures the chess tab itself and draws the
+  suggested move over the board, without the ChessVision tab or screen sharing. It starts
+  automatically on chess.com and lichess.org, works with a hosted server through an options
+  page (address and token, sent as `Authorization: Bearer`), and hides its arrow while
+  capturing so it never reads its own drawing.
 - **Online hosting:** add a `Dockerfile`, `render.yaml`, and a container entry point that
   detects the public host on Render, Hugging Face Spaces, and Fly.io. Hosted mode accepts
   configured host names behind an HTTPS proxy, sets a `Secure` access cookie, takes a fixed

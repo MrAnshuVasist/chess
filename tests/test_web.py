@@ -571,3 +571,44 @@ def test_token_with_plus_sign_is_accepted_and_form_is_shown():
         srv.shutdown()
         srv.server_close()
         app.close()
+
+
+def test_extension_uses_bearer_token_and_extension_origin():
+    import http.client
+
+    def run(token, host, allowed):
+        app = app_without_engine()
+        srv, port = webapp.make_server(app, 0, host="0.0.0.0" if token else "127.0.0.1",
+                                       access_token=token, allowed_hosts=allowed)
+        threading.Thread(target=srv.serve_forever, daemon=True).start()
+
+        def status(headers, method="GET", path="/api/status"):
+            conn = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
+            try:
+                conn.request(method, path, body=b"" if method == "POST" else None,
+                             headers=dict({"Host": host or f"localhost:{port}"}, **headers))
+                response = conn.getresponse()
+                response.read()
+                return response.status
+            finally:
+                conn.close()
+        return app, srv, status
+
+    ext = {"Origin": "chrome-extension://abcdefghijklmnop"}
+    app, srv, status = run("ext-token-123456789", "chess.example.com", ["chess.example.com"])
+    try:
+        assert status(ext) == 403                                          # no token
+        assert status(dict(ext, Authorization="Bearer wrong-token-000000")) == 403
+        good = dict(ext, Authorization="Bearer ext-token-123456789")
+        assert status(good) == 200
+        assert status(dict(good, **POST_HEADERS), "POST", "/api/reset?which=learned") == 200
+        assert status({"Origin": "https://evil.example.com",
+                       "Authorization": "Bearer ext-token-123456789"}) == 403
+    finally:
+        srv.shutdown(); srv.server_close(); app.close()
+
+    app, srv, status = run(None, None, [])                                # local, no token
+    try:
+        assert status(ext) == 200
+    finally:
+        srv.shutdown(); srv.server_close(); app.close()

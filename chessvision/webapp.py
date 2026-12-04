@@ -49,6 +49,7 @@ POST_HEADER = "X-Requested-With"
 POST_HEADER_VALUE = "ChessBoardReader"
 SOCKET_TIMEOUT = 10
 LOOPBACK_HOSTS = frozenset({"localhost", "127.0.0.1"})
+EXTENSION_SCHEMES = frozenset({"chrome-extension", "moz-extension", "safari-web-extension"})
 
 _TEMPLATE_FILES: dict[str, tuple[int, Templates | None]] = {}
 
@@ -570,8 +571,18 @@ class Handler(BaseHTTPRequestHandler):
     def log_message(self, *a):
         pass
 
+    def _bearer_authorized(self) -> bool:
+        """Token sent as `Authorization: Bearer ...` (the browser extension uses this)."""
+        if self.access_token is None:
+            return False
+        scheme, _, value = self.headers.get("Authorization", "").partition(" ")
+        return (scheme.lower() == "bearer"
+                and secrets.compare_digest(value.strip().encode(), self.access_token.encode()))
+
     def _authorized(self) -> bool:
         if self.access_token is None:
+            return True
+        if self._bearer_authorized():
             return True
         cookies = SimpleCookie()
         try:
@@ -602,6 +613,12 @@ class Handler(BaseHTTPRequestHandler):
         if not origin:
             return True
         parsed = urlparse(origin)
+        if parsed.scheme in EXTENSION_SCHEMES:
+            # The board-hints extension: it needs the token, except on a local-only server.
+            # (A header token cannot be forged cross-site, unlike a cookie.)
+            if self.access_token is None:
+                return host_name in LOOPBACK_HOSTS
+            return self._bearer_authorized()
         schemes = ("http", "https") if public else ("http",)
         try:
             return (parsed.scheme in schemes and parsed.hostname == host_name

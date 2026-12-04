@@ -542,15 +542,6 @@ function drawBoard(d){
 }
 function render(d){
   drawView(d);
-  const settings = stream && stream.getVideoTracks()[0] ? stream.getVideoTracks()[0].getSettings() : {};
-  window.postMessage({
-    type:'chess-board-reader:update',
-    frame:{w:cap.width,h:cap.height},
-    board:d.found?d.board:null,
-    arrow:d.found?d.arrow:null,
-    label:d.found && d.best ? d.best.san : (d.status || ''),
-    displaySurface:settings.displaySurface || ''
-  }, location.origin);
   if(!d.found){
     $('status').textContent = d.status || 'No board found.';
     $('best').textContent=''; $('board').replaceChildren(); $('barw').style.height='50%';

@@ -1,24 +1,22 @@
 {
   "manifest_version": 3,
-  "name": "Chess Board Reader Move Overlay",
-  "version": "1.0.0",
-  "description": "Draws the local board-reader suggestion on a browser tab you explicitly attach.",
-  "permissions": ["activeTab", "scripting", "storage", "tabs"],
-  "host_permissions": [
-    "http://localhost/*",
-    "http://127.0.0.1/*"
-  ],
+  "name": "ChessVision Board Hints",
+  "version": "2.0.0",
+  "description": "Draws the ChessVision move suggestion directly over the chess board in this browser tab.",
+  "permissions": ["activeTab", "scripting", "storage"],
+  "host_permissions": ["<all_urls>"],
   "background": {
     "service_worker": "background.js"
   },
   "action": {
-    "default_title": "Attach move overlay to this tab"
+    "default_title": "Turn ChessVision hints on or off for this tab"
   },
+  "options_page": "options.html",
   "content_scripts": [
     {
-      "matches": ["http://localhost/*", "http://127.0.0.1/*"],
-      "js": ["bridge.js"],
-      "run_at": "document_start"
+      "matches": ["https://www.chess.com/*", "https://lichess.org/*"],
+      "js": ["overlay.js"],
+      "run_at": "document_idle"
     }
   ]
 }

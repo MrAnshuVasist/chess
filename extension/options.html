@@ -1,0 +1,41 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>ChessVision Board Hints</title>
+<style>
+  :root { color-scheme: light dark; }
+  body { font: 15px system-ui, sans-serif; max-width: 520px; margin: 24px auto; padding: 0 16px; }
+  label { display: block; margin: 14px 0 4px; font-weight: 600; }
+  input[type=text], input[type=password], select { width: 100%; box-sizing: border-box; padding: 8px; font: inherit; }
+  .check { font-weight: normal; display: flex; gap: 8px; align-items: center; }
+  .hint { color: GrayText; font-size: 13px; margin: 4px 0 0; }
+  button { margin-top: 18px; padding: 8px 14px; font: inherit; }
+  #message { margin-top: 12px; }
+</style>
+</head>
+<body>
+<h1>ChessVision Board Hints</h1>
+<label for="server">ChessVision server address</label>
+<input id="server" type="text" placeholder="http://localhost:8000">
+<p class="hint">Your Render address (https://….onrender.com) or http://localhost:8000.</p>
+
+<label for="token">Access token</label>
+<input id="token" type="password" autocomplete="off">
+<p class="hint">CHESSVISION_ACCESS_TOKEN from the server settings. Leave empty for localhost.</p>
+
+<label for="side">Suggest a move for</label>
+<select id="side">
+  <option value="bottom">the side at the bottom</option>
+  <option value="white">White</option>
+  <option value="black">Black</option>
+</select>
+
+<label class="check"><input id="autoStart" type="checkbox"> Turn hints on automatically on chess.com and lichess.org</label>
+<p class="hint">On any other site, click the toolbar button to turn hints on or off for that tab.</p>
+
+<button id="save" type="button">Save and test connection</button>
+<div id="message" role="status"></div>
+<script src="options.js"></script>
+</body>
+</html>

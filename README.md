@@ -62,6 +62,27 @@ press **Ctrl+C** if you started it from Terminal.
 If the overlay cannot see the board, make sure Screen Recording is allowed for the app that started
 ChessVision. The overlay is available only on macOS; the browser-based reader works on other systems.
 
+## Hints on the chess board in your browser
+
+The ChessVision browser extension draws the suggested move as an arrow right on the chess
+board in the tab you play in. You do not need to switch tabs or share your screen. It works
+in Chrome, Edge, and other Chromium browsers, with a local or hosted ChessVision.
+
+1. Open `chrome://extensions`, turn on **Developer mode**, click **Load unpacked**, and
+   choose the `extension` folder of this project.
+2. Open the extension's **Options** (right-click its toolbar icon → **Options**). Enter
+   your ChessVision address, such as `https://<your-service>.onrender.com` or
+   `http://localhost:8000`, and the access token (`CHESSVISION_ACCESS_TOKEN`; leave it empty
+   for localhost). Click **Save and test connection**.
+3. Open or reload a game on chess.com or lichess.org. Hints start automatically and the
+   toolbar icon shows **ON**. Click the icon to turn hints off or on for that tab, or to
+   turn them on for another chess site.
+
+The extension reads the visible tab about once a second. It hides its own arrow for a moment
+while it does, so you may see a brief flicker. Use either the extension or the ChessVision
+page's screen sharing at one time, not both. The extension needs permission to read the
+pages you turn it on for, because it takes a picture of the visible tab.
+
 ## Use a phone on the same Wi-Fi
 
 The computer runs ChessVision; the phone sends it a screenshot or board photo.
